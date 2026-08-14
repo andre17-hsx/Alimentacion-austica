@@ -1,0 +1,80 @@
+"""
+Utilidades de lectura/escritura de WAV (PCM 16/32 bit) sin dependencias externas
+(solo numpy + wave de la stdlib). Evita librosa/soundfile para minimizar dependencias.
+"""
+import os
+import re
+import wave
+import glob
+import numpy as np
+
+from config import (
+    HYDROPHONE_FROM_SUBFOLDER, HYDROPHONE_FILENAME_REGEX,
+)
+
+
+def load_wav(path, mono=True):
+    """Devuelve (data float64 en [-1,1], sample_rate). Si mono=True y el archivo
+    es estereo, promedia los canales."""
+    with wave.open(path, 'rb') as w:
+        sr = w.getframerate()
+        n = w.getnframes()
+        sw = w.getsampwidth()
+        ch = w.getnchannels()
+        raw = w.readframes(n)
+
+    if sw == 2:
+        data = np.frombuffer(raw, dtype=np.int16).astype(np.float64) / 32768.0
+    elif sw == 4:
+        data = np.frombuffer(raw, dtype=np.int32).astype(np.float64) / 2147483648.0
+    elif sw == 1:
+        data = (np.frombuffer(raw, dtype=np.uint8).astype(np.float64) - 128.0) / 128.0
+    else:
+        raise ValueError(f"sampwidth no soportado ({sw} bytes) en {path}")
+
+    if ch > 1:
+        data = data.reshape(-1, ch)
+        if mono:
+            data = data.mean(axis=1)
+    return data, sr
+
+
+def save_wav(path, data, sr, sampwidth=2):
+    """Guarda un array float64 en [-1,1] (mono) como PCM16."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    data = np.clip(data, -1.0, 1.0)
+    if sampwidth == 2:
+        pcm = (data * 32767.0).astype(np.int16)
+    elif sampwidth == 4:
+        pcm = (data * 2147483647.0).astype(np.int32)
+    else:
+        raise ValueError("sampwidth debe ser 2 o 4")
+    with wave.open(path, 'wb') as w:
+        w.setnchannels(1)
+        w.setsampwidth(sampwidth)
+        w.setframerate(sr)
+        w.writeframes(pcm.tobytes())
+
+
+def hydrophone_id_from_path(path):
+    """Extrae el id de hidrofono segun la convencion configurada en config.py."""
+    if HYDROPHONE_FROM_SUBFOLDER:
+        # asume estructura .../<Clase>/<Hidrofono>/archivo.wav
+        return os.path.basename(os.path.dirname(path))
+    m = HYDROPHONE_FILENAME_REGEX.match(os.path.basename(path))
+    return m.group(1) if m else "unknown"
+
+
+def list_class_wavs(root_dir, class_name):
+    """Lista todos los .wav de una clase, recursivo (soporta subcarpetas por hidrofono)."""
+    folder = os.path.join(root_dir, class_name)
+    return sorted(glob.glob(os.path.join(folder, "**", "*.wav"), recursive=True))
+
+
+def group_by_hydrophone(paths):
+    """Agrupa una lista de rutas de wav por id de hidrofono -> {hid: [paths]}."""
+    groups = {}
+    for p in paths:
+        hid = hydrophone_id_from_path(p)
+        groups.setdefault(hid, []).append(p)
+    return groups

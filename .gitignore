@@ -1,0 +1,14 @@
+# Audio: no se sube a git, son archivos de datos pesados, no codigo
+*.wav
+*.mp3
+*.flac
+
+# Python
+__pycache__/
+*.pyc
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
