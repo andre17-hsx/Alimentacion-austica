@@ -83,7 +83,9 @@ pipeline/
 |---|---|---|---|
 | `config.py` | Configuración central: rutas de datos, convención de nombres de hidrófono, hiperparámetros de audio/modelo, límites de CPU/RAM | — | — |
 | `audio_io.py` | Lectura/escritura de WAV (mono, PCM16/32), agrupar archivos por hidrófono | rutas `.wav` | arrays numpy / WAV |
-| `data_pipeline/aireador_detector.py` | Etapa A: calibra un umbral de energía (banda 700-8kHz) que separa aireador ON/OFF | `ultramix_repose`, `ultramix_repose_aireation` | umbral en dB (impreso en consola) |
+| `data_pipeline/check_audio_files.py` | Escanea todo el dataset buscando WAVs corruptos/vacíos/truncados (común en datasets grandes de campo). No modifica nada | las 4 carpetas de clase | lista de archivos dañados en consola |
+| `data_pipeline/aireador_detector.py` | Etapa A: calibra un umbral de energía (banda 700-8kHz) que separa aireador ON/OFF. Tolera archivos corruptos (los salta) y reporta los clips más "sospechosos" cerca del umbral, para revisarlos a mano | `ultramix_repose`, `ultramix_repose_aireation` | umbral en dB + lista de sospechosos (consola) |
+| `data_pipeline/quarantine_repose_outliers.py` | Saca de `Repose` los clips que, al escucharlos, resultaron ser ruido de señal/hardware (no aireación real) — los mueve a una carpeta de cuarentena fuera de las 4 clases, sin borrarlos. Dry-run por defecto, requiere `--apply` | salida de `aireador_detector.py` (recalculada) | archivos movidos a `_descartados_ruido_hidrofono/` |
 | `data_pipeline/denoise.py` | Etapa B (opcional): sustracción espectral para limpiar el ruido del aireador, o detección de clicks con umbral adaptativo | `ultramix_repose_aireation` (perfil de ruido) + clip a limpiar | audio limpio / lista de onsets |
 | `data_pipeline/augment_mix.py` | Etapa C: genera `eating_aireation` sintético mezclando aditivamente Eating + Repose_aireation (mismo hidrófono, SNR/offset aleatorios) | `ultramix_eating`, `ultramix_repose_aireation` | WAVs sintéticos + `manifest.csv` de trazabilidad |
 | `data_pipeline/split_dataset.py` | Arma `train/val/test` agrupando por sesión (evita data leakage). Sintético → 100% train; real de eating_aireation → solo val/test | carpetas de clase + manifest sintético | `splits/{train,val,test}.csv` |
@@ -111,26 +113,39 @@ proceso (ej. una VM de producción).
 ## Uso (en orden)
 
 ```bash
-# 1. Sanidad del detector de aireador (rapido, sin generar nada)
+# 1. Diagnostico: escanea TODO el dataset buscando wavs corruptos/vacios/truncados
+#    (comun en datasets grandes de campo). No modifica nada, solo reporta.
+py -3.12 data_pipeline/check_audio_files.py
+
+# 2. Sanidad del detector de aireador (rapido, sin generar nada). Ya tolera
+#    archivos corruptos (los salta con aviso) y al final imprime los clips
+#    de Repose/Repose_aireation mas "sospechosos" (mas cerca del umbral) para
+#    que los escuches y confirmes si estan bien etiquetados.
 py -3.12 data_pipeline/aireador_detector.py
 
-# 2. Generar eating_aireation sintetico (mezcla aditiva)
+# 3. (solo si el paso 2 senalo sospechosos y, al escucharlos, confirmas que
+#    son ruido de senal/hardware y no aireacion real) sacalos del dataset de
+#    entrenamiento sin borrarlos: se mueven a una carpeta de cuarentena aparte.
+py -3.12 data_pipeline/quarantine_repose_outliers.py            # dry-run: solo muestra
+py -3.12 data_pipeline/quarantine_repose_outliers.py --apply    # mueve de verdad
+
+# 4. Generar eating_aireation sintetico (mezcla aditiva)
 py -3.12 data_pipeline/augment_mix.py --n-per-hydrophone 300
 
-# 3. (en paralelo) etiquetar a mano audio real de eating_aireation
+# 5. (en paralelo) etiquetar a mano audio real de eating_aireation
 #    y colocarlo en la carpeta configurada en CLASS_EATING_AIREATION_REAL
 
-# 4. Construir splits train/val/test (sintetico -> train, real -> val/test)
+# 6. Construir splits train/val/test (sintetico -> train, real -> val/test)
 py -3.12 data_pipeline/split_dataset.py
 
-# 5. Verificacion rapida de formas/tipos (SIEMPRE antes de entrenar)
+# 7. Verificacion rapida de formas/tipos (SIEMPRE antes de entrenar)
 py -3.12 model/sanity_check.py
 
-# 6. Entrenar (esto puede tardar; considera una corrida chica primero con
+# 8. Entrenar (esto puede tardar; considera una corrida chica primero con
 #    EPOCHS reducido en config.py para medir tiempo/impacto en el servidor)
 py -3.12 model/train.py
 
-# 7. Evaluar — revisa especialmente la tasa de falsos positivos de "eating"
+# 9. Evaluar — revisa especialmente la tasa de falsos positivos de "eating"
 #    durante repose_aireation: es el chequeo directo del bug que motivo este pipeline
 py -3.12 model/evaluate.py
 ```
