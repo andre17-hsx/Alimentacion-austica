@@ -46,16 +46,31 @@ def clip_mean_band_energy_db(path):
 
 def _safe_band_energies(paths):
     """Igual que mapear clip_mean_band_energy_db, pero saltando (con aviso)
-    los archivos que no se puedan leer en vez de tumbar todo el proceso."""
-    vals = []
+    los archivos que no se puedan leer en vez de tumbar todo el proceso.
+    Devuelve (paths_ok, vals) en el mismo orden, para poder rastrear que
+    archivo especifico corresponde a cada valor."""
+    paths_ok, vals = [], []
     for p in paths:
         x, sr = try_load_wav(p)
         if x is None:
             continue
         x = x - np.mean(x)
         env = band_energy_envelope(x, sr)
+        paths_ok.append(p)
         vals.append(float(np.mean(env)))
-    return np.array(vals)
+    return paths_ok, np.array(vals)
+
+
+def _print_outliers(label, paths, vals, mask, n=10):
+    """Imprime los N archivos mas 'sospechosos' (mal clasificados por el
+    umbral) de mayor a menor energia, para poder revisarlos a mano."""
+    idx = np.where(mask)[0]
+    if len(idx) == 0:
+        return
+    idx = idx[np.argsort(-vals[idx])][:n]
+    print(f"\nTop {len(idx)} clips sospechosos en {label} (revisa si estan bien etiquetados):")
+    for i in idx:
+        print(f"  {vals[i]:6.1f} dB  {paths[i]}")
 
 
 class AireadorDetector:
@@ -63,9 +78,9 @@ class AireadorDetector:
         self.threshold_db = threshold_db
 
     @classmethod
-    def fit(cls, off_paths, on_paths):
-        off_vals = _safe_band_energies(off_paths)
-        on_vals = _safe_band_energies(on_paths)
+    def fit(cls, off_paths, on_paths, show_outliers=True):
+        off_files, off_vals = _safe_band_energies(off_paths)
+        on_files, on_vals = _safe_band_energies(on_paths)
         n_skipped = (len(off_paths) - len(off_vals)) + (len(on_paths) - len(on_vals))
         if n_skipped:
             print(f"[aviso] {n_skipped} archivo(s) saltado(s) por estar corruptos/vacios")
@@ -74,9 +89,16 @@ class AireadorDetector:
         print(f"ON:  mean={on_vals.mean():.1f} dB std={on_vals.std():.1f} dB (n={len(on_vals)})")
         print(f"Umbral calibrado: {threshold:.1f} dB")
 
-        acc_off = np.mean(off_vals < threshold)
-        acc_on = np.mean(on_vals >= threshold)
+        off_wrong = off_vals >= threshold  # Repose clasificado como aireador ON
+        on_wrong = on_vals < threshold      # Repose_aireation clasificado como OFF
+        acc_off = 1.0 - off_wrong.mean()
+        acc_on = 1.0 - on_wrong.mean()
         print(f"Accuracy en calibracion -> OFF: {acc_off*100:.1f}%  ON: {acc_on*100:.1f}%")
+
+        if show_outliers:
+            _print_outliers("Repose (deberia ser OFF)", off_files, off_vals, off_wrong)
+            _print_outliers("Repose_aireation (deberia ser ON)", on_files, on_vals, on_wrong, n=5)
+
         return cls(threshold)
 
     def predict_clip(self, path):
