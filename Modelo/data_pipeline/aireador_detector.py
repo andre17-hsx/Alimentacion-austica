@@ -18,7 +18,7 @@ import numpy as np
 from scipy import signal
 
 from config import ROOT_DIR, CLASS_REPOSE, CLASS_REPOSE_AIREATION, AIREADOR_BAND_HZ, AIREADOR_WIN_S, AIREADOR_HOP_S
-from audio_io import load_wav, list_class_wavs
+from audio_io import load_wav, try_load_wav, list_class_wavs
 
 
 def band_energy_envelope(x, sr, band=AIREADOR_BAND_HZ, win_s=AIREADOR_WIN_S, hop_s=AIREADOR_HOP_S):
@@ -44,14 +44,31 @@ def clip_mean_band_energy_db(path):
     return float(np.mean(env))
 
 
+def _safe_band_energies(paths):
+    """Igual que mapear clip_mean_band_energy_db, pero saltando (con aviso)
+    los archivos que no se puedan leer en vez de tumbar todo el proceso."""
+    vals = []
+    for p in paths:
+        x, sr = try_load_wav(p)
+        if x is None:
+            continue
+        x = x - np.mean(x)
+        env = band_energy_envelope(x, sr)
+        vals.append(float(np.mean(env)))
+    return np.array(vals)
+
+
 class AireadorDetector:
     def __init__(self, threshold_db):
         self.threshold_db = threshold_db
 
     @classmethod
     def fit(cls, off_paths, on_paths):
-        off_vals = np.array([clip_mean_band_energy_db(p) for p in off_paths])
-        on_vals = np.array([clip_mean_band_energy_db(p) for p in on_paths])
+        off_vals = _safe_band_energies(off_paths)
+        on_vals = _safe_band_energies(on_paths)
+        n_skipped = (len(off_paths) - len(off_vals)) + (len(on_paths) - len(on_vals))
+        if n_skipped:
+            print(f"[aviso] {n_skipped} archivo(s) saltado(s) por estar corruptos/vacios")
         threshold = (off_vals.mean() + on_vals.mean()) / 2.0
         print(f"OFF: mean={off_vals.mean():.1f} dB std={off_vals.std():.1f} dB (n={len(off_vals)})")
         print(f"ON:  mean={on_vals.mean():.1f} dB std={on_vals.std():.1f} dB (n={len(on_vals)})")
