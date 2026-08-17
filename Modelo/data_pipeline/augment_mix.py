@@ -27,7 +27,7 @@ from scipy import signal
 from config import (
     ROOT_DIR, CLASS_EATING, CLASS_REPOSE_AIREATION, SYNTH_OUTPUT_DIR,
     AIREADOR_BAND_HZ, SYNTH_BAND_ELEVATION_DB_RANGE, SYNTH_EATING_GAIN_JITTER_DB,
-    SYNTH_VARIANTS_PER_PAIR, RANDOM_SEED,
+    SYNTH_VARIANTS_PER_PAIR, RANDOM_SEED, TARGET_SR,
 )
 from audio_io import load_wav, save_wav, list_class_wavs, group_by_hydrophone
 
@@ -160,16 +160,17 @@ def main():
                 if args.n_per_hydrophone is not None and count_this_hid >= args.n_per_hydrophone:
                     break
                 try:
-                    _, sr_probe = load_wav(e_path)
-                except Exception as ex:
-                    print(f"[error] no se pudo leer {e_path}: {ex}")
+                    mixed, meta = mix_one(e_path, n_path, TARGET_SR, rng)
+                except (RuntimeError, AssertionError) as ex:
+                    # e_path o n_path corrupto/vacio, o con sample rate inesperado
+                    # -- se salta esta combinacion especifica sin tumbar el resto
+                    print(f"[aviso] saltando combinacion (archivo danado o sr distinto): {ex}")
                     continue
-                mixed, meta = mix_one(e_path, n_path, sr_probe, rng)
 
                 out_name = f"synth_hid{hid}_{os.path.splitext(os.path.basename(e_path))[0]}__" \
                            f"{os.path.splitext(os.path.basename(n_path))[0]}__v{v}.wav"
                 out_path = os.path.join(args.out, hid, out_name)
-                save_wav(out_path, mixed, sr_probe)
+                save_wav(out_path, mixed, TARGET_SR)
 
                 row = {"file": out_path, "hydrophone": hid, "source_eating": e_path,
                        "source_noise": n_path, **meta}
