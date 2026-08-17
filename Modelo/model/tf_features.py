@@ -5,14 +5,16 @@ en un log-mel spectrogram de tamano fijo: (frames, N_MELS, 1).
 """
 import os
 import sys
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # repo root, para importar config
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # repo root, para importar config/audio_io
 
+import numpy as np
 import tensorflow as tf
 
 from config import (
     TARGET_SR, N_SAMPLES, STFT_FRAME_LENGTH, STFT_FRAME_STEP,
     N_MELS, MEL_FMIN_HZ, MEL_FMAX_HZ,
 )
+from audio_io import load_wav as _load_wav_np
 
 
 def frames_count():
@@ -22,10 +24,21 @@ def frames_count():
 
 
 def load_audio(path):
-    """Lee un WAV mono PCM16/32 y devuelve la forma de onda como float32 en [-1,1]."""
-    contents = tf.io.read_file(path)
-    audio, _sr = tf.audio.decode_wav(contents, desired_channels=1)
-    audio = tf.squeeze(audio, axis=-1)  # (samples,)
+    """Lee un WAV mono PCM16/32 y devuelve la forma de onda como float32 en [-1,1].
+
+    Usa audio_io.load_wav (Python wave de la stdlib) en vez de
+    tf.audio.decode_wav: este ultimo es mucho mas estricto y rechaza WAVs con
+    chunks extra de metadata (comunes en exports de interfaces de audio como
+    ULTRAMIX) que son perfectamente validos y que nuestro propio lector si
+    acepta. Se envuelve con tf.py_function para poder usarlo dentro del
+    pipeline de tf.data."""
+    def _load(path_tensor):
+        path_str = path_tensor.numpy().decode("utf-8")
+        data, _sr = _load_wav_np(path_str)
+        return data.astype(np.float32)
+
+    audio = tf.py_function(_load, [path], Tout=tf.float32)
+    audio.set_shape([None])
     return audio
 
 
