@@ -17,14 +17,16 @@ from dataset import build_dataset, read_manifest, LABEL_TO_BINARY
 
 
 def evaluate(csv_path, model):
+    print(f"\nEvaluando {os.path.basename(csv_path)}...")
     ds, n = build_dataset(csv_path, shuffle=False, weighted=False)
+    print(f"  {n} clips cargados, corriendo predicciones...")
     rows = read_manifest(csv_path)
     labels = [r["label"] for r in rows]
 
     y_true_aireador = np.array([LABEL_TO_BINARY[l][0] for l in labels])
     y_true_eating = np.array([LABEL_TO_BINARY[l][1] for l in labels])
 
-    preds = model.predict(ds)
+    preds = model.predict(ds, verbose=1)
     pred_aireador = (preds["aireador"].reshape(-1) >= 0.5).astype(int)
     pred_eating = (preds["eating"].reshape(-1) >= 0.5).astype(int)
 
@@ -53,7 +55,9 @@ def main():
     model_path = os.path.join(MODEL_OUT_DIR, "best_model.keras")
     if not os.path.exists(model_path):
         raise SystemExit(f"No existe {model_path}. Corre train.py primero.")
+    print(f"Cargando modelo desde {model_path}...")
     model = tf.keras.models.load_model(model_path)
+    print("Modelo cargado.")
 
     any_evaluated = False
     for split in ("val", "test"):

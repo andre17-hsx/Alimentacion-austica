@@ -30,7 +30,7 @@ if not wavs:
     raise SystemExit(f"No se encontraron wavs en {ROOT_DIR}/{CLASS_EATING}; revisa config.ROOT_DIR")
 
 sample_path = wavs[0]
-print(f"\nProbando extract_features() con: {sample_path}")
+print(f"\n[Paso 1/3] Probando extract_features() con: {sample_path}")
 feats = extract_features(sample_path)
 print(f"Shape obtenida: {feats.shape}  dtype: {feats.dtype}")
 expected_shape = (frames_count(), N_MELS, 1)
@@ -38,11 +38,11 @@ assert tuple(feats.shape) == expected_shape, f"Shape inesperada: {feats.shape} !
 assert not np.any(np.isnan(feats.numpy())), "El espectrograma tiene NaNs"
 print("OK: forma y valores del espectrograma correctos")
 
-print("\nConstruyendo modelo...")
+print("\n[Paso 2/3] Construyendo modelo...")
 model = build_model()
 model.summary()
 
-print("\nProbando forward pass con un batch de 2 clips reales...")
+print("\n[Paso 3/3] Probando forward pass con un batch de 2 clips reales...")
 batch = tf.stack([extract_features(wavs[0]), extract_features(wavs[min(1, len(wavs)-1)])])
 out = model(batch, training=False)
 print({k: v.shape for k, v in out.items()})

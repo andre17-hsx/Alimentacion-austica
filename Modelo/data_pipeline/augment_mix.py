@@ -134,13 +134,22 @@ def main():
     if missing:
         print(f"[aviso] hidrofonos sin pareja Eating/Repose_aireation, se omiten: {missing}")
 
+    # --- progreso: precalcular cuantos clips se van a generar en total ---
+    variants = SYNTH_VARIANTS_PER_PAIR
+    total_expected = 0
+    for hid in common_hids:
+        n_pairs = len(eating_by_hid[hid]) * len(noise_by_hid[hid])
+        target = args.n_per_hydrophone if args.n_per_hydrophone is not None else n_pairs * variants
+        total_expected += min(target, n_pairs * variants) if args.n_per_hydrophone is None else target
+    print(f"Total de clips sinteticos a generar: {total_expected}\n")
+    progress_step = max(1, total_expected // 100)  # imprime ~100 veces en toda la corrida
+
     for hid in common_hids:
         e_list = eating_by_hid[hid]
         n_list = noise_by_hid[hid]
         pairs = [(e, n) for e in e_list for n in n_list]
         rng.shuffle(pairs)
 
-        variants = SYNTH_VARIANTS_PER_PAIR
         if args.n_per_hydrophone is not None:
             needed_pairs = max(1, -(-args.n_per_hydrophone // variants))  # ceil div
             pairs = (pairs * (needed_pairs // len(pairs) + 1))[:needed_pairs]
@@ -167,6 +176,9 @@ def main():
                 rows.append(row)
                 count_this_hid += 1
                 total += 1
+                if total % progress_step == 0 or total == total_expected:
+                    pct = 100 * total / total_expected
+                    print(f"  [{total}/{total_expected}] {pct:.1f}%")
             if args.n_per_hydrophone is not None and count_this_hid >= args.n_per_hydrophone:
                 break
 

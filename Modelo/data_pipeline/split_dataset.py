@@ -40,12 +40,18 @@ def session_key_from_path(path):
 
 
 def build_manifest(root_dir, cls, label):
+    print(f"  escaneando {cls}...")
+    paths = list_class_wavs(root_dir, cls)
+    total = len(paths)
+    progress_step = max(1, total // 20)  # ~20 avisos por carpeta
     rows = []
-    for p in list_class_wavs(root_dir, cls):
+    for i, p in enumerate(paths, start=1):
         rows.append({
             "file": p, "label": label, "hydrophone": hydrophone_id_from_path(p),
             "session": session_key_from_path(p), "source": "real",
         })
+        if i % progress_step == 0 or i == total:
+            print(f"    [{i}/{total}] {100*i/total:.0f}%")
     return rows
 
 

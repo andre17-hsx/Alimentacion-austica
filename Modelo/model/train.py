@@ -54,6 +54,17 @@ def main():
     model.summary()
 
     os.makedirs(MODEL_OUT_DIR, exist_ok=True)
+
+    class EpochProgress(tf.keras.callbacks.Callback):
+        """Imprime una linea de resumen clara por epoca (ademas de la barra de
+        progreso de Keras), para que se vea avance aunque la salida este
+        redirigida a un log y la barra con \\r no se renderice bien."""
+        def on_epoch_end(self, epoch, logs=None):
+            logs = logs or {}
+            pct = 100 * (epoch + 1) / EPOCHS
+            resumen = "  ".join(f"{k}={v:.4f}" for k, v in logs.items())
+            print(f"[Epoca {epoch + 1}/{EPOCHS}] {pct:.0f}%  {resumen}")
+
     callbacks = [
         tf.keras.callbacks.ModelCheckpoint(
             os.path.join(MODEL_OUT_DIR, "best_model.keras"),
@@ -62,9 +73,11 @@ def main():
         tf.keras.callbacks.EarlyStopping(monitor=monitor, patience=10, restore_best_weights=True),
         tf.keras.callbacks.ReduceLROnPlateau(monitor=monitor, factor=0.5, patience=5),
         tf.keras.callbacks.CSVLogger(os.path.join(MODEL_OUT_DIR, "training_log.csv")),
+        EpochProgress(),
     ]
 
-    model.fit(train_ds, validation_data=val_ds, epochs=EPOCHS, callbacks=callbacks)
+    print(f"\nIniciando entrenamiento: {EPOCHS} epocas maximo (early stopping puede parar antes)\n")
+    model.fit(train_ds, validation_data=val_ds, epochs=EPOCHS, callbacks=callbacks, verbose=1)
 
     final_path = os.path.join(MODEL_OUT_DIR, "final_model.keras")
     model.save(final_path)
