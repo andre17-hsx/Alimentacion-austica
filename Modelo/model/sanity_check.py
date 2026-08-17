@@ -18,7 +18,22 @@ if TF_MAX_CPU_THREADS:
     tf.config.threading.set_inter_op_parallelism_threads(max(1, TF_MAX_CPU_THREADS // 2))
 from tf_features import extract_features, frames_count, N_SAMPLES
 from model import build_model
-from audio_io import list_class_wavs
+from audio_io import list_class_wavs, try_load_wav
+
+
+def _find_valid_wavs(paths, n=2, max_scan=200):
+    """Escanea hasta max_scan archivos buscando n que se puedan leer, en vez
+    de asumir que los primeros del listado sirven (en un dataset grande
+    siempre hay algun corrupto/vacio)."""
+    valid = []
+    for p in paths[:max_scan]:
+        x, _ = try_load_wav(p)
+        if x is not None:
+            valid.append(p)
+            if len(valid) >= n:
+                break
+    return valid
+
 
 print(f"TensorFlow version: {tf.__version__}")
 print(f"N_SAMPLES esperado por clip: {N_SAMPLES}")
@@ -29,7 +44,14 @@ wavs = list_class_wavs(ROOT_DIR, CLASS_EATING)
 if not wavs:
     raise SystemExit(f"No se encontraron wavs en {ROOT_DIR}/{CLASS_EATING}; revisa config.ROOT_DIR")
 
-sample_path = wavs[0]
+valid_wavs = _find_valid_wavs(wavs, n=2)
+if len(valid_wavs) < 2:
+    raise SystemExit(
+        f"No se encontraron 2 wavs legibles entre los primeros {min(200, len(wavs))} de "
+        f"{CLASS_EATING}. Corre data_pipeline/check_audio_files.py para diagnosticar."
+    )
+
+sample_path = valid_wavs[0]
 print(f"\n[Paso 1/3] Probando extract_features() con: {sample_path}")
 feats = extract_features(sample_path)
 print(f"Shape obtenida: {feats.shape}  dtype: {feats.dtype}")
@@ -43,7 +65,7 @@ model = build_model()
 model.summary()
 
 print("\n[Paso 3/3] Probando forward pass con un batch de 2 clips reales...")
-batch = tf.stack([extract_features(wavs[0]), extract_features(wavs[min(1, len(wavs)-1)])])
+batch = tf.stack([extract_features(valid_wavs[0]), extract_features(valid_wavs[1])])
 out = model(batch, training=False)
 print({k: v.shape for k, v in out.items()})
 print("OK: forward pass sin errores")

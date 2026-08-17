@@ -15,6 +15,7 @@ import tensorflow as tf
 
 from config import BATCH_SIZE, RANDOM_SEED
 from tf_features import extract_features
+from audio_io import try_load_wav
 
 # label -> (aireador_on, eating_on)
 LABEL_TO_BINARY = {
@@ -41,6 +42,28 @@ def compute_sample_weights(rows):
     return [weight_by_label[r["label"]] for r in rows]
 
 
+def _filter_unreadable(rows, csv_path):
+    """Valida cada archivo con nuestro propio lector (rapido, sin TF) ANTES de
+    construir el pipeline de tf.data. Un archivo corrupto que llegue hasta
+    tf.audio.decode_wav tumba train.py/evaluate.py a mitad de una corrida que
+    puede durar horas -- mejor descartarlo aqui, una sola vez, al construir
+    el dataset."""
+    total = len(rows)
+    progress_step = max(1, total // 20)
+    print(f"  validando {total} archivos de {os.path.basename(csv_path)}...")
+    valid_rows = []
+    for i, r in enumerate(rows, start=1):
+        x, _ = try_load_wav(r["file"])
+        if x is not None:
+            valid_rows.append(r)
+        if i % progress_step == 0 or i == total:
+            print(f"    [{i}/{total}] {100*i/total:.0f}%")
+    n_skipped = total - len(valid_rows)
+    if n_skipped:
+        print(f"  [aviso] {n_skipped} archivo(s) saltado(s) por estar corruptos/vacios")
+    return valid_rows
+
+
 def build_dataset(csv_path, shuffle=False, batch_size=BATCH_SIZE, weighted=False):
     rows = read_manifest(csv_path)
     if not rows:
@@ -49,6 +72,10 @@ def build_dataset(csv_path, shuffle=False, batch_size=BATCH_SIZE, weighted=False
     unknown = sorted(set(r["label"] for r in rows) - set(LABEL_TO_BINARY))
     if unknown:
         raise ValueError(f"Etiquetas no reconocidas en {csv_path}: {unknown}")
+
+    rows = _filter_unreadable(rows, csv_path)
+    if not rows:
+        raise ValueError(f"Todos los archivos en {csv_path} estan corruptos o vacios")
 
     files = [r["file"] for r in rows]
     aireador_labels = np.array([LABEL_TO_BINARY[r["label"]][0] for r in rows], dtype=np.float32)
