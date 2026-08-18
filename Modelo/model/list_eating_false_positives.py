@@ -13,6 +13,7 @@ Uso (desde la raiz del repo):
     python model/list_eating_false_positives.py               # test.csv, top 20
     python model/list_eating_false_positives.py --split val    # val.csv
     python model/list_eating_false_positives.py --top 40       # mostrar mas
+    python model/list_eating_false_positives.py --session 15_02_2026 --hydrophone 38  # solo esa sesion/hidrofono
 """
 import os
 import sys
@@ -37,6 +38,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--split", default="test", choices=["val", "test"])
     ap.add_argument("--top", type=int, default=20, help="cuantos mostrar en consola (default 20)")
+    ap.add_argument("--session", default=None,
+                     help="filtra solo esta sesion (fecha tal como aparece en la columna 'session' del CSV, ej. 15_02_2026)")
+    ap.add_argument("--hydrophone", default=None, help="filtra solo este hidrofono (ej. 38)")
     args = ap.parse_args()
 
     model_path = os.path.join(MODEL_OUT_DIR, "best_model.keras")
@@ -56,9 +60,13 @@ def main():
     prob_eating = preds["eating"].reshape(-1)
 
     fp_idx = [i for i, r in enumerate(rows) if r["label"] == "repose_aireation" and prob_eating[i] >= 0.5]
+    if args.session:
+        fp_idx = [i for i in fp_idx if rows[i]["session"] == args.session]
+    if args.hydrophone:
+        fp_idx = [i for i in fp_idx if rows[i]["hydrophone"] == args.hydrophone]
 
     if not fp_idx:
-        print("\nNo hay falsos positivos de 'eating' en repose_aireation en este split.")
+        print("\nNo hay falsos positivos de 'eating' en repose_aireation que cumplan el filtro pedido.")
         return
 
     fp_idx.sort(key=lambda i: -prob_eating[i])  # mas "seguro" el modelo primero
@@ -70,7 +78,13 @@ def main():
     for i in top:
         print(f"  prob_eating={prob_eating[i]:.3f}  {rows[i]['file']}")
 
-    out_path = os.path.join(SPLITS_DIR, f"eating_false_positives_{args.split}.csv")
+    # nombre de salida distinto cuando se filtra, para no pisar la lista completa sin filtrar
+    suffix = ""
+    if args.session:
+        suffix += f"_session{args.session}"
+    if args.hydrophone:
+        suffix += f"_hid{args.hydrophone}"
+    out_path = os.path.join(SPLITS_DIR, f"eating_false_positives_{args.split}{suffix}.csv")
     with open(out_path, "w", newline="", encoding="utf-8") as fh:
         writer = csv.writer(fh)
         writer.writerow(["file", "prob_eating"])
