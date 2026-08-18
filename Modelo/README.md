@@ -95,6 +95,7 @@ pipeline/
 | `model/sanity_check.py` | Verificación rápida de formas/tipos antes de entrenar (segundos, no entrena) | 1 clip de ejemplo | reporte en consola |
 | `model/train.py` | Entrena el modelo (early stopping, checkpoint del mejor modelo, log CSV) | `splits/train.csv`, `splits/val.csv` | `trained_model/best_model.keras`, `final_model.keras` |
 | `model/evaluate.py` | Evalúa en val/test; reporta explícitamente la tasa de falsos positivos de "eating" durante `repose_aireation` (el bug que motivó este pipeline) | `trained_model/best_model.keras` + `splits/*.csv` | reporte en consola |
+| `model/list_eating_false_positives.py` | Lista los clips específicos de `repose_aireation` clasificados como falso positivo de "eating", ordenados por confianza del modelo, para escucharlos y diagnosticar si el problema es el modelo o el etiquetado | `trained_model/best_model.keras` + `splits/*.csv` | consola + `splits/eating_false_positives_<split>.csv` |
 
 ## Setup
 
