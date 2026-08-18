@@ -5,6 +5,16 @@ pero como un solo modelo entrenado conjuntamente en vez de dos modelos separados
 las dos tareas comparten las capas convolucionales (aprenden juntas que es "ruido
 de banda ancha estacionario" vs "click transitorio"), y cada cabeza se especializa
 al final.
+
+Pooling temporal en promedio (no en maximo): un click aislado no debe bastar
+para marcar "eating" -- lo que distingue comer de actividad esporadica es que
+los clicks son CONSTANTES a lo largo del clip, no un evento suelto. Con
+max-pooling en el eje de tiempo, un solo click fuerte domina toda su ventana
+a traves de las 4 capas de pooling y el promedio final no puede distinguir
+"paso una vez" de "paso todo el clip". Promediar en tiempo diluye los eventos
+aislados y solo mantiene un valor alto si hay actividad sostenida. En
+frecuencia se mantiene el maximo, para conservar el pico espectral
+caracteristico del click dentro de cada ventana temporal.
 """
 import os
 import sys
@@ -24,7 +34,8 @@ def build_model():
         x = tf.keras.layers.Conv2D(filters, 3, padding="same")(x)
         x = tf.keras.layers.BatchNormalization()(x)
         x = tf.keras.layers.ReLU()(x)
-        x = tf.keras.layers.MaxPooling2D(pool_size=(4, 2))(x)
+        x = tf.keras.layers.AveragePooling2D(pool_size=(4, 1))(x)  # tiempo: promedio (exige constancia)
+        x = tf.keras.layers.MaxPooling2D(pool_size=(1, 2))(x)      # frecuencia: maximo (conserva el pico espectral)
 
     x = tf.keras.layers.GlobalAveragePooling2D()(x)
     x = tf.keras.layers.Dense(64, activation="relu")(x)
