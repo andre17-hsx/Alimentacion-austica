@@ -13,14 +13,18 @@ import numpy as np
 import tensorflow as tf
 
 from config import MODEL_OUT_DIR, SPLITS_DIR
-from dataset import build_dataset, read_manifest, LABEL_TO_BINARY
+from dataset import build_dataset, LABEL_TO_BINARY
 
 
 def evaluate(csv_path, model):
     print(f"\nEvaluando {os.path.basename(csv_path)}...")
-    ds, n = build_dataset(csv_path, shuffle=False, weighted=False)
+    # importante: usar las `rows` que devuelve build_dataset (ya filtradas de
+    # corruptos, mismo orden que el dataset), NO releer el CSV original --
+    # si no, el conteo de labels no coincide con el de predicciones cuando
+    # se salto algun archivo corrupto.
+    ds, rows = build_dataset(csv_path, shuffle=False, weighted=False)
+    n = len(rows)
     print(f"  {n} clips cargados, corriendo predicciones...")
-    rows = read_manifest(csv_path)
     labels = [r["label"] for r in rows]
 
     y_true_aireador = np.array([LABEL_TO_BINARY[l][0] for l in labels])

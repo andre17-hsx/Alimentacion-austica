@@ -29,13 +29,13 @@ def main():
     if not os.path.exists(train_csv):
         raise SystemExit(f"No existe {train_csv}. Corre split_dataset.py primero.")
 
-    train_ds, n_train = build_dataset(train_csv, shuffle=True, weighted=True)
-    print(f"train: {n_train} clips")
+    train_ds, train_rows = build_dataset(train_csv, shuffle=True, weighted=True)
+    print(f"train: {len(train_rows)} clips")
 
-    val_ds, n_val = (None, 0)
+    val_ds = None
     if os.path.exists(val_csv):
-        val_ds, n_val = build_dataset(val_csv, shuffle=False, weighted=False)
-        print(f"val: {n_val} clips")
+        val_ds, val_rows = build_dataset(val_csv, shuffle=False, weighted=False)
+        print(f"val: {len(val_rows)} clips")
     else:
         print("[aviso] no hay val.csv; se entrena sin validacion (no recomendado, "
               "pero puede pasar si tu dataset real es todavia chico)")

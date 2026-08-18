@@ -101,4 +101,7 @@ def build_dataset(csv_path, shuffle=False, batch_size=BATCH_SIZE, weighted=False
     ds = ds.map(_map, num_parallel_calls=tf.data.AUTOTUNE)
     ds = ds.batch(batch_size)
     ds = ds.prefetch(tf.data.AUTOTUNE)
-    return ds, len(rows)
+    # devuelve `rows` (ya filtrado de corruptos, mismo orden que el dataset) en vez
+    # de solo el conteo: quien llama lo necesita para alinear labels/predicciones
+    # 1 a 1, sobre todo si shuffle=False (evaluate.py).
+    return ds, rows
