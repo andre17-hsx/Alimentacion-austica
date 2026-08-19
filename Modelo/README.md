@@ -51,11 +51,16 @@ Las 4 clases originales se derivan de la combinación de las 2 cabezas:
 ### Estrategia de datos (importante)
 
 - **Sintético** (generado por `augment_mix.py`, mezcla aditiva Eating + Repose_aireation) →
-  100% al set de **entrenamiento**.
-- **Real etiquetado a mano** (carpeta `..._eating_aireation_real`) → 100% reservado a
-  **validación/test**, nunca a entrenamiento. Sirve para medir si el modelo generalizado con
-  sintético funciona en audio real — no reemplaza la necesidad de etiquetar algo real, solo
-  reduce cuánto hace falta etiquetar.
+  100% al set de **entrenamiento**. Aporta volumen y variedad de SNR/hidrófono.
+- **Real etiquetado a mano** (carpeta `..._eating_aireation_real`) → se reparte en
+  **train/val/test por sesión**, igual que las otras 3 clases, en cuanto haya al menos 3
+  sesiones distintas etiquetadas (evita data leakage). Con menos de 3 sesiones, se reparte
+  por clip individual como salvavidas temporal (`split_dataset.py` avisa cuando pasa esto).
+  Empezamos con el real 100% reservado a validación mientras solo teníamos sintético y muy
+  poco real; con suficiente volumen real ya vale más la pena que el modelo también aprenda
+  de él directamente — el sintético por sí solo no es un sustituto perfecto (validado
+  empíricamente: ~1-3dB de diferencia en PSD, pero con distribuciones de kurtosis/crest
+  factor distintas).
 
 ## Estructura del repo
 
@@ -89,7 +94,7 @@ pipeline/
 | `data_pipeline/quarantine_session.py` | Saca de cualquier clase TODOS los clips de una sesión/hidrófono específico (ej. una sesión antigua sin logs, con etiquetado dudoso confirmado por escucha) — los mueve a cuarentena sin borrarlos. Dry-run por defecto, requiere `--apply` | `--class`, `--session`, `--hydrophone` (argumentos) | archivos movidos a `_descartados_sesiones_dudosas/` |
 | `data_pipeline/denoise.py` | Etapa B (opcional): sustracción espectral para limpiar el ruido del aireador, o detección de clicks con umbral adaptativo | `ultramix_repose_aireation` (perfil de ruido) + clip a limpiar | audio limpio / lista de onsets |
 | `data_pipeline/augment_mix.py` | Etapa C: genera `eating_aireation` sintético mezclando aditivamente Eating + Repose_aireation (mismo hidrófono, SNR/offset aleatorios) | `ultramix_eating`, `ultramix_repose_aireation` | WAVs sintéticos + `manifest.csv` de trazabilidad |
-| `data_pipeline/split_dataset.py` | Arma `train/val/test` agrupando por sesión (evita data leakage). Sintético → 100% train; real de eating_aireation → solo val/test | carpetas de clase + manifest sintético | `splits/{train,val,test}.csv` |
+| `data_pipeline/split_dataset.py` | Arma `train/val/test` agrupando por sesión (evita data leakage). Sintético → 100% train; real de eating_aireation → train/val/test por sesión (o por clip si hay <3 sesiones) | carpetas de clase + manifest sintético | `splits/{train,val,test}.csv` |
 | `model/tf_features.py` | Convierte un WAV en log-mel spectrogram de tamaño fijo (ventanas STFT de 23ms) | ruta `.wav` | tensor `(frames, N_MELS, 1)` |
 | `model/model.py` | Arquitectura CNN: backbone compartido + 2 cabezas binarias (`aireador`, `eating`) | — | `tf.keras.Model` |
 | `model/dataset.py` | Arma `tf.data.Dataset` desde los CSV de split, con balanceo de clases por peso inverso de frecuencia | `splits/*.csv` | dataset de (espectrograma, etiquetas) |

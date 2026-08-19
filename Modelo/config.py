@@ -13,9 +13,11 @@ CLASS_EATING = "ultramix_eating"
 CLASS_REPOSE = "ultramix_repose"
 CLASS_REPOSE_AIREATION = "ultramix_repose_aireation"
 
-# Clase real de eating_aireation: creala vacia y ve metiendo ahi SOLO clips reales
-# que etiquetes a mano (nunca sinteticos). split_dataset.py la reserva para val/test,
-# nunca para train, para poder medir si lo sintetico generaliza a datos reales.
+# Clase real de eating_aireation: ve metiendo ahi SOLO clips reales que etiquetes
+# a mano (nunca sinteticos). split_dataset.py la reparte en train/val/test por
+# sesion igual que las otras clases (una vez que haya >=3 sesiones distintas;
+# con menos, reparte por clip individual como salvavidas temporal -- ver
+# split_real_eating_aireation() en split_dataset.py).
 CLASS_EATING_AIREATION_REAL = "ultramix_eating_aireation_real"
 
 # Carpeta de salida para los audios sinteticos generados por augment_mix.py.
