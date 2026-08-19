@@ -67,8 +67,15 @@ STFT_FRAME_LENGTH = 1024
 STFT_FRAME_STEP = 1024
 
 N_MELS = 128
-MEL_FMIN_HZ = 50.0     # descarta zumbido electrico casi-DC (~<50Hz), presente en todas las clases por igual
-MEL_FMAX_HZ = 20000.0  # debe ser < TARGET_SR/2 (22050)
+MEL_FMIN_HZ = 500.0    # sube de 50 a 500Hz: la banda <700Hz es donde vive el ruido
+                        # ambiental/de agua no discriminante (mismo motivo por el que
+                        # AIREADOR_BAND_HZ empieza en 700Hz). Confirmado con un caso real:
+                        # un falso positivo de eating (prob=0.97) resulto ser una hinchazon
+                        # sostenida de energia en banda baja (<1kHz, ~9s), no clicks -- muy
+                        # distinto del patron ancho de banda (0-12kHz) del eating real.
+                        # Se deja margen de 200Hz por debajo de 700 por si el borde de un
+                        # click real todavia tiene algo de energia ahi.
+MEL_FMAX_HZ = 20000.0   # debe ser < TARGET_SR/2 (22050)
 
 # Bajado de 16 a 8: tu servidor ya tiene 72% de RAM en uso (solo ~4.5GB libres),
 # asi que priorizamos no arriesgar esa memoria por sobre velocidad de entrenamiento.
