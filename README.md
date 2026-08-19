@@ -97,6 +97,8 @@ pipeline/
 | `model/train.py` | Entrena el modelo (early stopping, checkpoint del mejor modelo, log CSV) | `splits/train.csv`, `splits/val.csv` | `trained_model/best_model.keras`, `final_model.keras` |
 | `model/evaluate.py` | Evalúa en val/test; reporta explícitamente la tasa de falsos positivos de "eating" durante `repose_aireation` (el bug que motivó este pipeline) | `trained_model/best_model.keras` + `splits/*.csv` | reporte en consola |
 | `model/list_eating_false_positives.py` | Lista los clips específicos de `repose_aireation` clasificados como falso positivo de "eating", ordenados por confianza del modelo, para escucharlos y diagnosticar si el problema es el modelo o el etiquetado | `trained_model/best_model.keras` + `splits/*.csv` | consola + `splits/eating_false_positives_<split>.csv` |
+| `model/analyze_false_positive_sessions.py` | Cruza esa lista de falsos positivos contra la sesión/hidrófono de cada clip, para ver si el error se concentra en pocas sesiones (probable mal etiquetado) o está parejo (probable problema del modelo). No corre el modelo, es instantáneo | `splits/eating_false_positives_<split>.csv` + `splits/<split>.csv` | tabla en consola |
+| `model/threshold_sweep.py` | Barre distintos umbrales de decisión (en vez del 0.5 fijo) mostrando el tradeoff entre falsos positivos en `repose_aireation` y recall de eating real, para elegir un punto de operación mejor calibrado sin reentrenar | `trained_model/best_model.keras` + `splits/*.csv` | tabla en consola |
 
 ## Setup
 
