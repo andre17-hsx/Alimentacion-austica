@@ -15,6 +15,41 @@ import tensorflow as tf
 from config import MODEL_OUT_DIR, SPLITS_DIR
 from dataset import build_dataset, LABEL_TO_BINARY
 
+CLASS_ORDER = ["repose", "repose_aireation", "eating", "eating_aireation"]
+BINARY_TO_LABEL = {v: k for k, v in LABEL_TO_BINARY.items()}  # (aireador, eating) -> label
+
+
+def print_confusion_matrix(labels, pred_aireador, pred_eating):
+    """Matriz de confusion 4x4 (repose/repose_aireation/eating/eating_aireation)
+    derivada de combinar las 2 cabezas binarias. Filas = clase real, columnas =
+    prediccion del modelo."""
+    pred_labels = [BINARY_TO_LABEL[(int(a), int(e))] for a, e in zip(pred_aireador, pred_eating)]
+
+    counts = {t: {p: 0 for p in CLASS_ORDER} for t in CLASS_ORDER}
+    for true_l, pred_l in zip(labels, pred_labels):
+        counts[true_l][pred_l] += 1
+
+    col_w = 18
+    print("\nMatriz de confusion (filas=real, columnas=prediccion):")
+    print(" " * col_w + "".join(f"{p:>{col_w}s}" for p in CLASS_ORDER) + f"{'total':>{col_w}s}")
+    for t in CLASS_ORDER:
+        row_total = sum(counts[t].values())
+        if row_total == 0:
+            continue
+        row_str = f"{t:<{col_w}s}" + "".join(f"{counts[t][p]:>{col_w}d}" for p in CLASS_ORDER)
+        print(row_str + f"{row_total:>{col_w}d}")
+
+    print("\nMatriz de confusion normalizada por fila (% del total real de esa clase):")
+    print(" " * col_w + "".join(f"{p:>{col_w}s}" for p in CLASS_ORDER))
+    for t in CLASS_ORDER:
+        row_total = sum(counts[t].values())
+        if row_total == 0:
+            continue
+        row_str = f"{t:<{col_w}s}" + "".join(
+            f"{100*counts[t][p]/row_total:>{col_w-1}.1f}%" for p in CLASS_ORDER
+        )
+        print(row_str)
+
 
 def evaluate(csv_path, model):
     print(f"\nEvaluando {os.path.basename(csv_path)}...")
@@ -53,6 +88,8 @@ def evaluate(csv_path, model):
         m = np.array([l == lbl for l in labels])
         print(f"  {lbl:20s} n={m.sum():4d}  pred_aireador_on={pred_aireador[m].mean()*100:5.1f}%  "
               f"pred_eating_on={pred_eating[m].mean()*100:5.1f}%")
+
+    print_confusion_matrix(labels, pred_aireador, pred_eating)
 
 
 def main():
