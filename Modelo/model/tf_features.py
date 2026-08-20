@@ -1,7 +1,15 @@
 """
 Extraccion de features en TensorFlow puro (tf.signal), para usar dentro de un
 tf.data pipeline (map en grafo, sin pasar por numpy). Convierte cada clip WAV
-en un log-mel spectrogram de tamano fijo: (frames, N_MELS, 1).
+en (log-mel spectrogram de tamano fijo, features auxiliares escalares).
+
+Las features auxiliares son estadisticas sobre la forma de onda completa que
+el CNN no ve directamente via el espectrograma (el espectrograma solo captura
+estructura tiempo-frecuencia, no que tan "afilados" son los picos respecto al
+resto del clip). Actualmente: kurtosis del clip -- validado en un caso real
+(falso positivo de eating con prob=0.97) donde la kurtosis (46.9) fue ~10x
+menor que en clips reales de eating (397-708), una diferencia clara que el
+espectrograma solo no estaba explotando.
 """
 import os
 import sys
@@ -73,14 +81,43 @@ def log_mel_spectrogram(audio):
     return log_mel  # (frames, N_MELS)
 
 
+N_AUX_FEATURES = 1
+
+
+def clip_kurtosis(audio):
+    """Kurtosis (Fisher, igual convencion que scipy.stats.kurtosis) del clip
+    completo. Comprimida con log1p para que la escala sea manejable como
+    input de la red -- la diferencia relativa (~10x) se sigue viendo clara
+    despues del log, igual que hacemos con el propio espectrograma."""
+    mean = tf.reduce_mean(audio)
+    diff = audio - mean
+    var = tf.reduce_mean(tf.square(diff))
+    fourth_moment = tf.reduce_mean(tf.pow(diff, 4))
+    # el epsilon va sobre var (no sobre var^2): la varianza real de un clip
+    # normal es del orden de 1e-7, asi que var^2 ~1e-13/1e-14 -- un epsilon
+    # aditivo ahi (ej. 1e-12) domina el denominador y arruina el calculo para
+    # señales silenciosas. tf.maximum sobre var solo actua en el caso
+    # patologico de silencio digital total (var~0), no en audio normal.
+    var_safe = tf.maximum(var, 1e-12)
+    kurt = fourth_moment / tf.square(var_safe) - 3.0
+    kurt = tf.maximum(kurt, 0.0)
+    return tf.math.log1p(kurt)
+
+
 def extract_features(path):
-    """Punto de entrada usado por dataset.py: ruta de wav -> tensor (frames, N_MELS, 1)."""
+    """Punto de entrada usado por dataset.py: ruta de wav -> (espectrograma,
+    features auxiliares). Espectrograma: tensor (frames, N_MELS, 1). Aux:
+    tensor (N_AUX_FEATURES,)."""
     audio = load_audio(path)
     audio = pad_or_crop(audio)
     log_mel = log_mel_spectrogram(audio)
     log_mel = tf.expand_dims(log_mel, axis=-1)  # canal para Conv2D
-    return log_mel
+
+    aux = tf.stack([clip_kurtosis(audio)])
+    aux.set_shape([N_AUX_FEATURES])
+
+    return log_mel, aux
 
 
 if __name__ == "__main__":
-    print(f"N_SAMPLES={N_SAMPLES}  frames_count()={frames_count()}  N_MELS={N_MELS}")
+    print(f"N_SAMPLES={N_SAMPLES}  frames_count()={frames_count()}  N_MELS={N_MELS}  N_AUX_FEATURES={N_AUX_FEATURES}")

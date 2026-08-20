@@ -86,14 +86,16 @@ def build_dataset(csv_path, shuffle=False, batch_size=BATCH_SIZE, weighted=False
         ds = tf.data.Dataset.from_tensor_slices((files, aireador_labels, eating_labels, sample_weights))
 
         def _map(path, a, e, w):
-            feats = extract_features(path)
-            return feats, {"aireador": a, "eating": e}, {"aireador": w, "eating": w}
+            spec, aux = extract_features(path)
+            x = {"log_mel_spectrogram": spec, "aux_features": aux}
+            return x, {"aireador": a, "eating": e}, {"aireador": w, "eating": w}
     else:
         ds = tf.data.Dataset.from_tensor_slices((files, aireador_labels, eating_labels))
 
         def _map(path, a, e):
-            feats = extract_features(path)
-            return feats, {"aireador": a, "eating": e}
+            spec, aux = extract_features(path)
+            x = {"log_mel_spectrogram": spec, "aux_features": aux}
+            return x, {"aireador": a, "eating": e}
 
     if shuffle:
         ds = ds.shuffle(buffer_size=len(rows), seed=RANDOM_SEED, reshuffle_each_iteration=True)

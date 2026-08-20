@@ -16,7 +16,7 @@ from config import ROOT_DIR, CLASS_EATING, N_MELS, TF_MAX_CPU_THREADS
 if TF_MAX_CPU_THREADS:
     tf.config.threading.set_intra_op_parallelism_threads(TF_MAX_CPU_THREADS)
     tf.config.threading.set_inter_op_parallelism_threads(max(1, TF_MAX_CPU_THREADS // 2))
-from tf_features import extract_features, frames_count, N_SAMPLES
+from tf_features import extract_features, frames_count, N_SAMPLES, N_AUX_FEATURES
 from model import build_model
 from audio_io import list_class_wavs, try_load_wav
 
@@ -53,19 +53,26 @@ if len(valid_wavs) < 2:
 
 sample_path = valid_wavs[0]
 print(f"\n[Paso 1/3] Probando extract_features() con: {sample_path}")
-feats = extract_features(sample_path)
-print(f"Shape obtenida: {feats.shape}  dtype: {feats.dtype}")
+spec, aux = extract_features(sample_path)
+print(f"Shape espectrograma: {spec.shape}  dtype: {spec.dtype}")
+print(f"Shape aux_features:  {aux.shape}  dtype: {aux.dtype}  valor: {aux.numpy()}")
 expected_shape = (frames_count(), N_MELS, 1)
-assert tuple(feats.shape) == expected_shape, f"Shape inesperada: {feats.shape} != {expected_shape}"
-assert not np.any(np.isnan(feats.numpy())), "El espectrograma tiene NaNs"
-print("OK: forma y valores del espectrograma correctos")
+assert tuple(spec.shape) == expected_shape, f"Shape inesperada: {spec.shape} != {expected_shape}"
+assert tuple(aux.shape) == (N_AUX_FEATURES,), f"Shape aux inesperada: {aux.shape} != ({N_AUX_FEATURES},)"
+assert not np.any(np.isnan(spec.numpy())), "El espectrograma tiene NaNs"
+assert not np.any(np.isnan(aux.numpy())), "Las features auxiliares tienen NaNs"
+print("OK: formas y valores correctos")
 
 print("\n[Paso 2/3] Construyendo modelo...")
 model = build_model()
 model.summary()
 
 print("\n[Paso 3/3] Probando forward pass con un batch de 2 clips reales...")
-batch = tf.stack([extract_features(valid_wavs[0]), extract_features(valid_wavs[1])])
+feats_batch = [extract_features(valid_wavs[0]), extract_features(valid_wavs[1])]
+batch = {
+    "log_mel_spectrogram": tf.stack([f[0] for f in feats_batch]),
+    "aux_features": tf.stack([f[1] for f in feats_batch]),
+}
 out = model(batch, training=False)
 print({k: v.shape for k, v in out.items()})
 print("OK: forward pass sin errores")

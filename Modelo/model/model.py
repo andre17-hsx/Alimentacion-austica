@@ -25,12 +25,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 import tensorflow as tf
 
 from config import N_MELS
-from tf_features import frames_count
+from tf_features import frames_count, N_AUX_FEATURES
 
 
 def build_model():
-    inputs = tf.keras.Input(shape=(frames_count(), N_MELS, 1), name="log_mel_spectrogram")
-    x = inputs
+    spec_input = tf.keras.Input(shape=(frames_count(), N_MELS, 1), name="log_mel_spectrogram")
+    aux_input = tf.keras.Input(shape=(N_AUX_FEATURES,), name="aux_features")
+    x = spec_input
 
     filters_list = (16, 32, 64, 128)
     for i, filters in enumerate(filters_list):
@@ -48,13 +49,18 @@ def build_model():
             x = tf.keras.layers.MaxPooling2D(pool_size=(1, 2))(x)
 
     x = tf.keras.layers.GlobalAveragePooling2D()(x)
+    # features auxiliares (ej. kurtosis del clip) concatenadas antes de las
+    # capas densas finales -- le dan a la red una senal explicita que el
+    # espectrograma por si solo no expone directamente (que tan "afilados"
+    # son los picos respecto al resto del clip).
+    x = tf.keras.layers.Concatenate()([x, aux_input])
     x = tf.keras.layers.Dense(64, activation="relu")(x)
     x = tf.keras.layers.Dropout(0.3)(x)
 
     aireador_out = tf.keras.layers.Dense(1, activation="sigmoid", name="aireador")(x)
     eating_out = tf.keras.layers.Dense(1, activation="sigmoid", name="eating")(x)
 
-    model = tf.keras.Model(inputs=inputs, outputs={"aireador": aireador_out, "eating": eating_out})
+    model = tf.keras.Model(inputs=[spec_input, aux_input], outputs={"aireador": aireador_out, "eating": eating_out})
     return model
 
 
