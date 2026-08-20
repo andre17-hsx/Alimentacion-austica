@@ -95,9 +95,9 @@ pipeline/
 | `data_pipeline/denoise.py` | Etapa B (opcional): sustracción espectral para limpiar el ruido del aireador, o detección de clicks con umbral adaptativo | `ultramix_repose_aireation` (perfil de ruido) + clip a limpiar | audio limpio / lista de onsets |
 | `data_pipeline/augment_mix.py` | Etapa C: genera `eating_aireation` sintético mezclando aditivamente Eating + Repose_aireation (mismo hidrófono, SNR/offset aleatorios) | `ultramix_eating`, `ultramix_repose_aireation` | WAVs sintéticos + `manifest.csv` de trazabilidad |
 | `data_pipeline/split_dataset.py` | Arma `train/val/test` agrupando por sesión (evita data leakage). Sintético → 100% train; real de eating_aireation → train/val/test por sesión (o por clip si hay <3 sesiones) | carpetas de clase + manifest sintético | `splits/{train,val,test}.csv` |
-| `model/tf_features.py` | Convierte un WAV en log-mel spectrogram de tamaño fijo (ventanas STFT de 23ms) | ruta `.wav` | tensor `(frames, N_MELS, 1)` |
-| `model/model.py` | Arquitectura CNN: backbone compartido + 2 cabezas binarias (`aireador`, `eating`) | — | `tf.keras.Model` |
-| `model/dataset.py` | Arma `tf.data.Dataset` desde los CSV de split, con balanceo de clases por peso inverso de frecuencia | `splits/*.csv` | dataset de (espectrograma, etiquetas) |
+| `model/tf_features.py` | Convierte un WAV en (log-mel spectrogram de tamaño fijo, features auxiliares — kurtosis del clip) | ruta `.wav` | `(tensor (frames, N_MELS, 1), tensor (N_AUX_FEATURES,))` |
+| `model/model.py` | Arquitectura CNN de 2 inputs (espectrograma + aux) con backbone compartido + 2 cabezas binarias (`aireador`, `eating`) | — | `tf.keras.Model` |
+| `model/dataset.py` | Arma `tf.data.Dataset` desde los CSV de split (input como dict `{log_mel_spectrogram, aux_features}`), con balanceo de clases por peso inverso de frecuencia | `splits/*.csv` | dataset de (dict de inputs, etiquetas) |
 | `model/sanity_check.py` | Verificación rápida de formas/tipos antes de entrenar (segundos, no entrena) | 1 clip de ejemplo | reporte en consola |
 | `model/train.py` | Entrena el modelo (early stopping, checkpoint del mejor modelo, log CSV) | `splits/train.csv`, `splits/val.csv` | `trained_model/best_model.keras`, `final_model.keras` |
 | `model/evaluate.py` | Evalúa en val/test; reporta explícitamente la tasa de falsos positivos de "eating" durante `repose_aireation` (el bug que motivó este pipeline) | `trained_model/best_model.keras` + `splits/*.csv` | reporte en consola |
