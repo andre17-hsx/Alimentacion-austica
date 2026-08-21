@@ -1,0 +1,932 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Monitor de hidrofonos</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Monitor de hidrofonos</h1>
+      <p class="sub">Clasificacion acustica de alimentacion &middot; actualiza cada {{ refresh_s }}s</p>
+    </div>
+    <span id="estado-conexion" class="estado">conectando...</span>
+  </header>
+
+  <section class="filtros">
+    <div class="grupo">
+      <span class="etiqueta">Hidrofono</span>
+      <div class="segmentado" id="filtro-hidrofono">
+        {% for hid in hidrofonos %}
+        <button type="button" data-valor="{{ hid }}"
+                class="{% if hid == hidrofono_activo %}activo{% endif %}">{{ hid }}</button>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="grupo">
+      <label class="etiqueta" for="dia">Fecha</label>
+      <input type="date" id="dia" value="{{ dia }}">
+    </div>
+
+    <div class="grupo">
+      <label class="etiqueta" for="por-pagina">Mostrar</label>
+      <select id="por-pagina">
+        {% for n in opciones_pagina %}
+        <option value="{{ n }}" {% if n == por_pagina %}selected{% endif %}>{{ n }} audios</option>
+        {% endfor %}
+      </select>
+    </div>
+  </section>
+
+  <section class="grafico">
+    <div class="grafico-head">
+      <div class="grafico-titulo">
+        <h2>Linea de tiempo del dia</h2>
+        <span class="grafico-sub" id="grafico-rango"></span>
+        <span class="grafico-forma" id="grafico-forma"></span>
+      </div>
+      <div class="zoom">
+        <button type="button" id="pan-izq" title="Hora anterior">&lsaquo;</button>
+        <button type="button" id="pan-der" title="Hora siguiente">&rsaquo;</button>
+        <button type="button" id="zoom-mas" title="Acercar">&plus;</button>
+        <button type="button" id="zoom-menos" title="Alejar">&minus;</button>
+        <button type="button" id="zoom-reset" title="Ver el dia completo">24h</button>
+      </div>
+    </div>
+    <!-- Leyenda siempre presente: la identidad nunca puede depender solo del
+         color. Son 3 entradas y no 4 porque en el grafico eating_aireation se
+         dibuja verde junto con eating (ver reglaDeDibujo en el script). -->
+    <div class="leyenda" id="leyenda"></div>
+    <div class="lienzo" id="lienzo">
+      <svg id="svg-grafico" role="img" aria-label="Confianza de clasificacion de cada clip a lo largo del dia"></svg>
+      <div class="tip" id="tip" hidden></div>
+    </div>
+    <!-- Segundo mando sobre el mismo estado que las flechas (vista.inicioH).
+         Se deshabilita en la vista de 24h, donde no hay a donde deslizar. -->
+    <input type="range" id="barra-desliz" class="barra-desliz"
+           min="0" max="0" step="0.05" value="0"
+           aria-label="Deslizar la hora que se muestra">
+  </section>
+
+  <main>
+    <div class="tabla-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th class="col-hora">Hora</th>
+            <th class="col-archivo">Archivo</th>
+            <th class="col-num">Confianza eating</th>
+            <th class="col-num">Confianza aireacion</th>
+            <th class="col-clase">Clasificacion</th>
+            <th class="col-audio">Audio</th>
+          </tr>
+        </thead>
+        <tbody id="tbody">
+          <tr class="vacio"><td colspan="6">Cargando...</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Un unico reproductor para toda la tabla: dos audios sonando a la vez
+         no tiene sentido, y asi no hay un <audio> por fila cargando datos. -->
+    <div class="reproductor" id="reproductor" hidden>
+      <span class="rep-archivo" id="rep-archivo"></span>
+      <audio id="audio" controls preload="none"></audio>
+      <label class="rep-ganancia" title="Amplifica la senal; el control de volumen del reproductor no pasa del 100 % del archivo">
+        Volumen
+        <select id="ganancia">
+          <option value="1">x1</option>
+          <option value="2">x2</option>
+          <option value="4">x4</option>
+          <option value="8">x8</option>
+          <option value="16">x16</option>
+        </select>
+      </label>
+      <button type="button" id="rep-cerrar" title="Cerrar reproductor">&times;</button>
+    </div>
+
+    <nav class="paginacion">
+      <span id="rango" class="rango"></span>
+      <div class="botones">
+        <button type="button" id="primera" title="Primera pagina">&laquo;</button>
+        <button type="button" id="anterior">Anterior</button>
+        <span id="indicador" class="indicador"></span>
+        <button type="button" id="siguiente">Siguiente</button>
+        <button type="button" id="ultima" title="Ultima pagina">&raquo;</button>
+      </div>
+    </nav>
+  </main>
+
+  <script>
+    const REFRESH_MS = {{ refresh_s }} * 1000;
+
+    const estado = {
+      hidrofono: {{ hidrofono_activo|tojson }},
+      dia: {{ dia|tojson }},
+      porPagina: {{ por_pagina }},
+      pagina: 1,
+      totalPaginas: 1,
+      // Clip seleccionado, identificado por nombre de archivo (unico: lleva
+      // hidrofono y marca de tiempo). null = nada seleccionado.
+      seleccion: null,
+      totalTabla: 0,
+    };
+
+    const el = {
+      dia: document.getElementById('dia'),
+      porPagina: document.getElementById('por-pagina'),
+      filtroHid: document.getElementById('filtro-hidrofono'),
+      tbody: document.getElementById('tbody'),
+      svg: document.getElementById('svg-grafico'),
+      lienzo: document.getElementById('lienzo'),
+      leyenda: document.getElementById('leyenda'),
+      tip: document.getElementById('tip'),
+      graficoRango: document.getElementById('grafico-rango'),
+      graficoForma: document.getElementById('grafico-forma'),
+      audio: document.getElementById('audio'),
+      reproductor: document.getElementById('reproductor'),
+      repArchivo: document.getElementById('rep-archivo'),
+      repCerrar: document.getElementById('rep-cerrar'),
+      ganancia: document.getElementById('ganancia'),
+      conexion: document.getElementById('estado-conexion'),
+      rango: document.getElementById('rango'),
+      indicador: document.getElementById('indicador'),
+      primera: document.getElementById('primera'),
+      anterior: document.getElementById('anterior'),
+      siguiente: document.getElementById('siguiente'),
+      ultima: document.getElementById('ultima'),
+    };
+
+    /* ---------------- linea de tiempo ----------------
+
+       Cada clip es una franja vertical anclada a la base. Dos cosas la definen:
+
+         ALTURA = un porcentaje de confianza (0-100 %)
+         COLOR  = de que se trata
+
+       La regla (reglaDeDibujo) es:
+
+         si conf_eating >= umbral  ->  VERDE, altura = conf_eating
+         si no                     ->  altura = conf_aireacion,
+                                       color = el de su clase
+
+       Es una regla cerrada, sin casos sueltos: la clasificacion sale de los
+       mismos umbrales, asi que cuando eating supera el umbral la clase solo
+       puede ser eating o eating_aireation (ambas verdes aqui), y cuando no lo
+       supera solo puede ser repose_aireation (azul) o repose (gris). Por eso
+       el grafico usa 3 colores y la tabla 4: el turquesa de eating_aireation
+       se funde con el verde en el grafico, a proposito -- de un vistazo,
+       verde = esta comiendo, sin importar el aireador.
+
+       Los colores NO se leen desde JS: cada rect lleva la clase CSS
+       f-<nombre> y el color vive junto al resto de la paleta en style.css. */
+
+    const NS = 'http://www.w3.org/2000/svg';
+    const ALTO_BANDA = 150;  // alto util de las franjas (100 % de confianza)
+    const ALTO_EJE = 20;     // franja inferior con las horas
+    const MARGEN_IZQ = 26;   // sitio para las etiquetas 100/50
+    /* Ancho de TODAS las franjas, fijo. El porcentaje de confianza dicta la
+       altura y nada mas: un ancho que variara con los datos seria una segunda
+       codificacion que nadie pidio y que se leeria mal. Es fijo tambien frente
+       al zoom, no proporcional a los 30s del clip.
+
+       Se dibuja UNA franja por clip mientras quepan separadas. Cuando no
+       caben, el grafico cambia de forma (ver dibujarPerfil): no tiene sentido
+       dibujar barras discretas que se solapan entre si.
+
+       La aritmetica de por que hace falta ese cambio: 2880 clips al dia por
+       hidrofono, a 3px de franja + 2px de aire, necesitan 14400px. El
+       contenedor mide ~1160px. Falta 12 veces el ancho, asi que no hay ningun
+       valor de ANCHO_FRANJA_PX que arregle el solape a 24h. */
+    const ANCHO_FRANJA_PX = 3;
+    const SEPARACION_PX = 2;
+    const PASO_MIN = ANCHO_FRANJA_PX + SEPARACION_PX;
+
+    /* En modo perfil, cada columna de 1px puede contener varios clips. Gana la
+       clase mas importante, nunca la ultima ni la mas frecuente: si en ese
+       instante hubo eating, la silueta sale verde ahi. Enterrar un eating bajo
+       un repose gris es justo el error que este sistema existe para no
+       cometer. El tooltip sigue leyendo el clip exacto, no la columna. */
+    const PRIORIDAD = { error: 3, eating: 2, repose_aireation: 1, repose: 0 };
+    let clips = [];
+    let visibles = [];       // clips dentro de la ventana de zoom
+    let modoPerfil = false;  // true cuando los clips no caben como barras
+    let DURACION_CLIP_S = {{ duracion_clip_s }};
+    let UMBRAL_EATING_PCT = {{ umbral_eating * 100 }};
+
+    /* Ventana visible, en horas desde la medianoche del dia seleccionado. El
+       eje SIEMPRE representa el dia 00:00-24:00; el zoom solo recorta que
+       tramo de ese dia se ve, nunca cambia el marco de referencia. Asi dos
+       dias distintos son comparables sin tener que leer las etiquetas. */
+    const VISTA_COMPLETA = { inicioH: 0, spanH: 24 };
+    const SPAN_MINIMO_H = 0.25;   // 15 minutos
+    let vista = { ...VISTA_COMPLETA };
+
+    function crear(tag, attrs) {
+      const e = document.createElementNS(NS, tag);
+      for (const k in attrs) e.setAttribute(k, attrs[k]);
+      return e;
+    }
+
+    function medianocheMs() {
+      const [a, m, d] = estado.dia.split('-').map(Number);
+      return new Date(a, m - 1, d).getTime();
+    }
+
+    /* Que porcentaje y que color le toca a un clip. Unico lugar donde vive la
+       regla; el tooltip la reusa para no poder contradecir al dibujo. */
+    function reglaDeDibujo(c) {
+      if (c.estado === 'error') {
+        return { pct: 100, clase: 'error', canal: null };
+      }
+      if (c.conf_eating >= UMBRAL_EATING_PCT) {
+        return { pct: c.conf_eating, clase: 'eating', canal: 'eating' };
+      }
+      return { pct: c.conf_aireacion, clase: c.clasificacion, canal: 'aireacion' };
+    }
+
+    /* Paso del eje segun cuanto abarque la ventana: sin esto, al alejar hasta
+       24h se dibujaria una etiqueta por minuto. */
+    function pasoEje(spanMs) {
+      const M = 60000, H = 60 * M;
+      for (const p of [M, 5*M, 15*M, 30*M, H, 2*H, 3*H, 6*H]) {
+        if (spanMs / p <= 9) return p;
+      }
+      return 12 * H;
+    }
+
+    const LEYENDA = ['eating', 'repose_aireation', 'repose'];
+
+    function dibujarLeyenda(presentes) {
+      el.leyenda.textContent = '';
+      for (const clase of LEYENDA) {
+        const item = document.createElement('span');
+        item.className = 'leyenda-item' + (presentes.has(clase) ? '' : ' ausente');
+        const sw = document.createElement('span');
+        sw.className = 'swatch f-' + clase;
+        const txt = document.createElement('span');
+        // textContent y no innerHTML: los nombres vienen de la BD.
+        txt.textContent = clase;
+        item.append(sw, txt);
+        el.leyenda.appendChild(item);
+      }
+      const nota = document.createElement('span');
+      nota.className = 'leyenda-nota';
+      nota.textContent = 'altura = % de confianza (eating si supera '
+        + UMBRAL_EATING_PCT.toFixed(0) + ' %, si no aireacion)';
+      el.leyenda.appendChild(nota);
+    }
+
+    function actualizarControles() {
+      const completa = vista.spanH >= 24;
+      document.getElementById('zoom-menos').disabled = completa;
+      document.getElementById('zoom-reset').disabled = completa;
+      document.getElementById('pan-izq').disabled = completa || vista.inicioH <= 0.0001;
+      document.getElementById('pan-der').disabled = completa || vista.inicioH + vista.spanH >= 23.9999;
+      document.getElementById('zoom-mas').disabled = vista.spanH <= SPAN_MINIMO_H;
+
+      /* La barra deslizante y las flechas son dos mandos sobre el mismo estado
+         (vista.inicioH), asi que hay que reflejar aqui lo que hagan las flechas
+         o el zoom -- si no, la barra se quedaria mostrando una posicion que ya
+         no es la del grafico. */
+      const barra = document.getElementById('barra-desliz');
+      barra.max = Math.max(0, 24 - vista.spanH).toFixed(4);
+      barra.value = vista.inicioH;
+      barra.disabled = completa;
+      barra.setAttribute('aria-valuetext',
+        'desde las ' + String(Math.floor(vista.inicioH)).padStart(2, '0') + ':00');
+    }
+
+    /* Marca del clip seleccionado: una linea vertical de alto completo mas un
+       triangulo sobre el eje. Es una linea y no un resaltado de la barra porque
+       en modo perfil no hay una barra que resaltar -- la marca tiene que
+       funcionar igual en las dos formas de dibujo. */
+    function dibujarSeleccion() {
+      const vieja = document.getElementById('seleccion');
+      if (vieja) vieja.remove();
+      if (!estado.seleccion) return;
+      const c = visibles.find(v => v.archivo === estado.seleccion);
+      if (!c) return;
+
+      const g = crear('g', { id: 'seleccion' });
+      g.appendChild(crear('line', {
+        x1: c.x, y1: 0, x2: c.x, y2: ALTO_BANDA, class: 'sel-linea',
+      }));
+      g.appendChild(crear('path', {
+        d: `M ${c.x - 4} ${ALTO_BANDA} L ${c.x + 4} ${ALTO_BANDA} L ${c.x} ${ALTO_BANDA - 6} Z`,
+        class: 'sel-punta',
+      }));
+      el.svg.appendChild(g);
+    }
+
+    /* Forma 1: una barra por clip, con su aire y su borde. Solo cuando caben.
+       La barra se centra en el instante del clip; anclarla por el borde
+       izquierdo la correria media barra a la derecha de la hora del eje. */
+    function dibujarBarras(capa, xs) {
+      for (let i = 0; i < visibles.length; i++) {
+        const regla = reglaDeDibujo(visibles[i]);
+        // Alto minimo 1px: un repose con 2 % de aireacion debe seguir siendo
+        // una marca visible, no un hueco que parezca dato faltante.
+        const h = Math.max(1, (regla.pct / 100) * ALTO_BANDA);
+        capa.appendChild(crear('rect', {
+          x: xs[i] - ANCHO_FRANJA_PX / 2, y: ALTO_BANDA - h,
+          width: ANCHO_FRANJA_PX, height: h,
+          rx: 1, class: 'franja f-' + regla.clase,
+        }));
+      }
+    }
+
+    /* Forma 2: silueta continua, para cuando los clips no caben como barras.
+
+       Se resume por COLUMNA DE 1 PIXEL, que es la resolucion mas fina que la
+       pantalla puede mostrar, y las columnas se dibujan pegadas y sin borde:
+       el resultado se lee como un perfil, no como barras mal dibujadas. El
+       contorno es la envolvente (el maximo de cada columna).
+
+       Lo que NO cambia: el tooltip sigue buscando el clip exacto mas cercano,
+       asi que ningun clip deja de ser consultable por estar en modo perfil. */
+    function dibujarPerfil(capa, xs) {
+      const columnas = new Map();
+      for (let i = 0; i < visibles.length; i++) {
+        const col = Math.round(xs[i]);
+        const regla = reglaDeDibujo(visibles[i]);
+        const prev = columnas.get(col);
+        if (!prev) {
+          columnas.set(col, { clase: regla.clase, pct: regla.pct });
+          continue;
+        }
+        const mejor = PRIORIDAD[regla.clase] - PRIORIDAD[prev.clase];
+        if (mejor > 0 || (mejor === 0 && regla.pct > prev.pct)) {
+          prev.clase = regla.clase;
+          prev.pct = regla.pct;
+        }
+      }
+      for (const [col, v] of columnas) {
+        const h = Math.max(1, (v.pct / 100) * ALTO_BANDA);
+        capa.appendChild(crear('rect', {
+          x: col, y: ALTO_BANDA - h, width: 1, height: h,
+          class: 'perfil f-' + v.clase,
+        }));
+      }
+    }
+
+    function dibujarGrafico() {
+      const anchoTotal = el.lienzo.clientWidth;
+      const ancho = anchoTotal - MARGEN_IZQ;
+      const alto = ALTO_BANDA + ALTO_EJE;
+      el.svg.setAttribute('width', anchoTotal);
+      el.svg.setAttribute('height', alto);
+      el.svg.setAttribute('viewBox', '0 0 ' + anchoTotal + ' ' + alto);
+      el.svg.textContent = '';
+      ocultarTip();
+      actualizarControles();
+      if (ancho < 40) return;
+
+      const t0 = medianocheMs() + vista.inicioH * 3600000;
+      const t1 = t0 + vista.spanH * 3600000;
+      const x = ms => MARGEN_IZQ + (ms - t0) / (t1 - t0) * ancho;
+
+      const hh = h => String(Math.floor(h)).padStart(2, '0') + ':' +
+                      String(Math.round((h % 1) * 60)).padStart(2, '0');
+      el.graficoRango.textContent =
+        hh(vista.inicioH) + '–' + hh(vista.inicioH + vista.spanH) +
+        ' · ' + clips.length + ' clips en el dia';
+
+      // guias horizontales de 50 % y 100 %, para poder leer la altura
+      const guias = crear('g', {});
+      for (const pct of [100, 50]) {
+        const y = ALTO_BANDA - (pct / 100) * ALTO_BANDA + .5;
+        guias.appendChild(crear('line', {
+          x1: MARGEN_IZQ, y1: y, x2: anchoTotal, y2: y, class: 'guia',
+        }));
+        const et = crear('text', {
+          x: MARGEN_IZQ - 6, y: y + 3.5, class: 'guia-texto', 'text-anchor': 'end',
+        });
+        et.textContent = pct;
+        guias.appendChild(et);
+      }
+      el.svg.appendChild(guias);
+
+      // eje de horas
+      const eje = crear('g', {});
+      eje.appendChild(crear('line', {
+        x1: MARGEN_IZQ, y1: ALTO_BANDA + .5, x2: anchoTotal, y2: ALTO_BANDA + .5,
+        class: 'eje-linea',
+      }));
+      const paso = pasoEje(t1 - t0);
+      for (let t = Math.ceil(t0 / paso) * paso; t <= t1; t += paso) {
+        const px = x(t);
+        eje.appendChild(crear('line', {
+          x1: px, y1: ALTO_BANDA, x2: px, y2: ALTO_BANDA + 4, class: 'eje-marca',
+        }));
+        const etq = crear('text', {
+          x: px, y: ALTO_BANDA + ALTO_EJE - 4, class: 'eje-texto',
+          'text-anchor': px > anchoTotal - 26 ? 'end' : 'middle',
+        });
+        etq.textContent = new Date(t).toLocaleTimeString('es-EC',
+          { hour: '2-digit', minute: '2-digit', hour12: false });
+        eje.appendChild(etq);
+      }
+      el.svg.appendChild(eje);
+
+      // franjas: solo las que caen dentro de la ventana visible
+      const durMs = DURACION_CLIP_S * 1000;   // solo para el recorte de la ventana
+      const capa = crear('g', {});
+      visibles = [];
+      const xs = [];
+      for (const c of clips) {
+        if (c.ms + durMs < t0 || c.ms > t1) continue;
+        visibles.push(c);
+        xs.push(x(c.ms));
+      }
+
+      for (let i = 0; i < visibles.length; i++) visibles[i].x = xs[i];
+
+      // Separacion real entre clips consecutivos en pantalla. Es lo que decide
+      // la forma: si caben separados se dibujan barras, si no, perfil.
+      let hueco = Infinity;
+      for (let i = 1; i < xs.length; i++) hueco = Math.min(hueco, xs[i] - xs[i - 1]);
+      modoPerfil = xs.length > 1 && hueco < PASO_MIN;
+
+      if (modoPerfil) dibujarPerfil(capa, xs);
+      else dibujarBarras(capa, xs);
+
+      // Decir en que forma esta el grafico: sin esto, el cambio de barras a
+      // perfil parece un fallo de dibujo en vez de una decision.
+      el.graficoForma.textContent = modoPerfil
+        ? 'perfil continuo · acerca para ver clip a clip'
+        : 'una barra por clip';
+      el.svg.appendChild(capa);
+
+      el.svg.appendChild(crear('rect', {
+        id: 'realce', x: -10, y: 0, width: 0, height: ALTO_BANDA, class: 'realce',
+      }));
+      dibujarSeleccion();
+    }
+
+    /* A 24h cada franja mide 2px: pedirle al usuario que acierte una franja
+       concreta seria imposible, asi que basta con estar MAS CERCA de ella que
+       de las demas. Binaria porque `visibles` ya viene ordenado. */
+    function clipMasCercano(px) {
+      let lo = 0, hi = visibles.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (visibles[mid].x < px) lo = mid + 1; else hi = mid;
+      }
+      const cand = [visibles[lo - 1], visibles[lo], visibles[lo + 1]].filter(Boolean);
+      return cand.reduce((a, b) => Math.abs(a.x - px) <= Math.abs(b.x - px) ? a : b);
+    }
+
+    function ocultarTip() {
+      el.tip.hidden = true;
+      const r = document.getElementById('realce');
+      if (r) r.setAttribute('width', 0);
+    }
+
+    function mostrarTip(ev) {
+      if (!visibles.length) return;
+      const caja = el.lienzo.getBoundingClientRect();
+      const px = ev.clientX - caja.left;
+      if (px < 0 || px > caja.width) return ocultarTip();
+      const c = clipMasCercano(px);
+      const regla = reglaDeDibujo(c);
+
+      const realce = document.getElementById('realce');
+      if (realce) {
+        realce.setAttribute('x', c.x - 1.5);
+        realce.setAttribute('width', 3);
+      }
+
+      // Todo con textContent: los nombres de archivo salen del disco.
+      el.tip.textContent = '';
+      const cab = document.createElement('div');
+      cab.className = 'tip-cab';
+      cab.textContent = c.hora;
+      const arch = document.createElement('div');
+      arch.className = 'tip-archivo';
+      arch.textContent = c.archivo;
+      el.tip.append(cab, arch);
+
+      const filas = c.estado === 'error'
+        ? [['', 'no se pudo leer el audio']]
+        : [['Clasificacion', c.clasificacion],
+           ['Confianza eating', c.conf_eating.toFixed(1) + ' %'],
+           ['Confianza aireacion', c.conf_aireacion.toFixed(1) + ' %']];
+
+      for (const par of filas) {
+        const fila = document.createElement('div');
+        fila.className = 'tip-fila';
+        // Se resalta cual de los dos porcentajes es el que dibuja la barra,
+        // para que el tooltip nunca parezca contradecir la altura que se ve.
+        if (regla.canal && par[0].toLowerCase().indexOf(regla.canal) !== -1) {
+          fila.classList.add('tip-activa');
+        }
+        const et = document.createElement('span');
+        et.textContent = par[0];
+        const va = document.createElement('span');
+        va.className = 'tip-valor';
+        va.textContent = par[1];
+        fila.append(et, va);
+        el.tip.appendChild(fila);
+      }
+
+      el.tip.hidden = false;
+      const ancho = el.tip.offsetWidth;
+      let left = c.x + 12;
+      if (left + ancho > caja.width) left = c.x - ancho - 12;
+      el.tip.style.left = Math.max(0, left) + 'px';
+    }
+
+    async function cargarGrafico() {
+      const params = new URLSearchParams({ hidrofono: estado.hidrofono, dia: estado.dia });
+      const resp = await fetch('/api/grafico?' + params);
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.error || ('HTTP ' + resp.status));
+      }
+      const d = await resp.json();
+      DURACION_CLIP_S = d.duracion_clip_s || 30;
+      UMBRAL_EATING_PCT = d.umbral_eating * 100;
+      clips = d.clips.map(c => ({ ...c, ms: new Date(c.t).getTime() }));
+      dibujarLeyenda(new Set(clips.map(c => reglaDeDibujo(c).clase)));
+      dibujarGrafico();
+    }
+
+    /* --- zoom y desplazamiento ---
+       Todo se expresa como (inicioH, spanH) dentro del dia 00:00-24:00 y se
+       recorta a ese rango: la ventana nunca puede salirse del dia. */
+    function ajustarVista(nuevoSpan, centroH) {
+      const span = Math.min(24, Math.max(SPAN_MINIMO_H, nuevoSpan));
+      let inicio = centroH - span / 2;
+      inicio = Math.min(24 - span, Math.max(0, inicio));
+      vista = { inicioH: inicio, spanH: span };
+      dibujarGrafico();
+    }
+
+    function desplazar(pasos) {
+      const salto = vista.spanH * 0.5 * pasos;
+      vista.inicioH = Math.min(24 - vista.spanH, Math.max(0, vista.inicioH + salto));
+      dibujarGrafico();
+    }
+
+    document.getElementById('zoom-mas').addEventListener('click',
+      () => ajustarVista(vista.spanH / 2, vista.inicioH + vista.spanH / 2));
+    document.getElementById('zoom-menos').addEventListener('click',
+      () => ajustarVista(vista.spanH * 2, vista.inicioH + vista.spanH / 2));
+    document.getElementById('zoom-reset').addEventListener('click',
+      () => { vista = { ...VISTA_COMPLETA }; dibujarGrafico(); });
+    document.getElementById('pan-izq').addEventListener('click', () => desplazar(-1));
+    document.getElementById('pan-der').addEventListener('click', () => desplazar(1));
+
+    document.getElementById('barra-desliz').addEventListener('input', (ev) => {
+      vista.inicioH = Math.min(24 - vista.spanH, Math.max(0, parseFloat(ev.target.value)));
+      dibujarGrafico();
+    });
+
+    el.lienzo.addEventListener('pointermove', mostrarTip);
+    el.lienzo.addEventListener('pointerleave', ocultarTip);
+
+    // Clic en el grafico: mismo criterio que el tooltip (el clip mas cercano),
+    // para que se seleccione exactamente lo que el tooltip estaba mostrando.
+    el.lienzo.addEventListener('click', (ev) => {
+      if (!visibles.length) return;
+      const px = ev.clientX - el.lienzo.getBoundingClientRect().left;
+      seleccionar(clipMasCercano(px).archivo, 'grafico');
+    });
+
+    /* Clic en la tabla: delegado en el tbody, porque las filas se recrean en
+       cada refresco y un listener por fila se perderia. Los botones de accion
+       se atienden ANTES y cortan la propagacion: pulsar "escuchar" no debe
+       ademas seleccionar la fila y mover el grafico. */
+    el.tbody.addEventListener('click', (ev) => {
+      const boton = ev.target.closest('button.acc');
+      if (boton) {
+        ev.stopPropagation();
+        if (boton.classList.contains('acc-play')) reproducir(boton);
+        else copiarRuta(boton);
+        return;
+      }
+      const fila = ev.target.closest('tr[data-archivo]');
+      if (fila) seleccionar(fila.dataset.archivo, 'tabla');
+    });
+
+    /* --- reproducir --- */
+
+    /* --- amplificacion ---
+
+       Los hidrofonos graban muy bajo y el control de volumen del <audio> solo
+       ATENUA: su maximo es el 100 % de lo que trae el archivo. Para subir por
+       encima hay que meter la senal por Web Audio y multiplicarla.
+
+       La cadena es: audio -> ganancia -> limitador -> altavoces.
+
+       El limitador esta porque multiplicar por 8 o 16 saca los picos fuera de
+       rango, y un pico recortado a lo bruto suena a chasquido roto -- justo el
+       tipo de sonido que aqui se esta tratando de identificar. Actua solo en
+       los picos (umbral -3 dB), asi que el resto del clip se oye tal cual. */
+    const GANANCIA_POR_DEFECTO = 4;
+    let ctxAudio = null, nodoGanancia = null;
+
+    function gananciaGuardada() {
+      const v = parseFloat(localStorage.getItem('monitor_ganancia'));
+      return Number.isFinite(v) && v > 0 ? v : GANANCIA_POR_DEFECTO;
+    }
+
+    function construirCadenaDeAudio() {
+      // createMediaElementSource solo puede llamarse UNA vez por elemento, de
+      // ahi que la cadena se monte una sola vez y se reutilice.
+      if (ctxAudio) return;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;   // navegador sin Web Audio: se oye al volumen original
+      ctxAudio = new AC();
+      const fuente = ctxAudio.createMediaElementSource(el.audio);
+      nodoGanancia = ctxAudio.createGain();
+      nodoGanancia.gain.value = parseFloat(el.ganancia.value);
+
+      const limitador = ctxAudio.createDynamicsCompressor();
+      limitador.threshold.value = -3;
+      limitador.knee.value = 0;
+      limitador.ratio.value = 20;
+      limitador.attack.value = 0.002;
+      limitador.release.value = 0.1;
+
+      fuente.connect(nodoGanancia);
+      nodoGanancia.connect(limitador);
+      limitador.connect(ctxAudio.destination);
+    }
+
+    el.ganancia.value = String(gananciaGuardada());
+    el.ganancia.addEventListener('change', () => {
+      const v = parseFloat(el.ganancia.value);
+      localStorage.setItem('monitor_ganancia', v);
+      if (nodoGanancia) nodoGanancia.gain.value = v;   // aplica en caliente
+    });
+
+    function reproducir(boton) {
+      const fila = boton.closest('tr');
+      const nombre = fila.querySelector('.col-archivo');
+      el.repArchivo.textContent = nombre ? nombre.title || nombre.textContent : '';
+      el.reproductor.hidden = false;
+      // Se pide por id, nunca por ruta: el servidor resuelve el archivo desde
+      // la BD (ver /api/audio). El navegador no sabe donde vive el wav.
+      el.audio.src = '/api/audio?id=' + encodeURIComponent(boton.dataset.id);
+      // La cadena se monta aqui y no al cargar la pagina: los navegadores solo
+      // dejan crear un AudioContext a partir de un gesto del usuario.
+      construirCadenaDeAudio();
+      if (ctxAudio && ctxAudio.state === 'suspended') ctxAudio.resume();
+      el.audio.play().catch(() => {
+        el.repArchivo.textContent = 'no se pudo reproducir este audio';
+      });
+    }
+
+    el.audio.addEventListener('error', () => {
+      el.repArchivo.textContent = 'no se pudo cargar el audio (revisa que el archivo siga en disco)';
+    });
+    el.repCerrar.addEventListener('click', () => {
+      el.audio.pause();
+      el.audio.removeAttribute('src');
+      el.audio.load();          // corta la descarga en curso
+      el.reproductor.hidden = true;
+    });
+
+    /* --- copiar la ruta --- */
+
+    async function copiarRuta(boton) {
+      const ruta = boton.dataset.ruta;
+      let ok = false;
+      try {
+        // La API moderna solo existe en contextos seguros: https o localhost.
+        // Abriendo el dashboard por IP (http://192.168.x.x) NO esta disponible,
+        // que es justo el caso de mirarlo desde otro equipo de la red.
+        await navigator.clipboard.writeText(ruta);
+        ok = true;
+      } catch (e) {
+        ok = copiarConFallback(ruta);
+      }
+      avisarCopiado(boton, ok, ruta);
+    }
+
+    // Respaldo para http:// por IP. execCommand esta obsoleto, pero es el
+    // unico camino que funciona ahi y el coste de mantenerlo es cero.
+    function copiarConFallback(texto) {
+      const ta = document.createElement('textarea');
+      ta.value = texto;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      ta.remove();
+      return ok;
+    }
+
+    function avisarCopiado(boton, ok, ruta) {
+      // Sin confirmacion visible, copiar al portapapeles no da ninguna senal
+      // de haber ocurrido y el usuario lo pulsa tres veces.
+      boton.classList.add(ok ? 'acc-ok' : 'acc-fallo');
+      boton.title = ok ? 'Ruta copiada' : 'No se pudo copiar; la ruta es: ' + ruta;
+      setTimeout(() => {
+        boton.classList.remove('acc-ok', 'acc-fallo');
+        boton.title = 'Copiar la ruta del archivo';
+      }, 1400);
+      if (!ok) window.prompt('Copia la ruta manualmente:', ruta);
+    }
+
+    // Redibujar al cambiar el ancho: el SVG se calcula en pixeles reales, no
+    // se escala con viewBox, para que las franjas no salgan deformadas.
+    let temporizador;
+    new ResizeObserver(() => {
+      clearTimeout(temporizador);
+      temporizador = setTimeout(dibujarGrafico, 120);
+    }).observe(el.lienzo);
+
+    /* Dos acciones por fila. data-ruta lleva la ruta solo para copiarla; para
+       reproducir se manda data-id, porque el servidor no acepta rutas. */
+    function accionesHTML(f) {
+      return `<button type="button" class="acc acc-play" data-id="${f.id}"
+                      title="Escuchar este clip">&#9654;</button>` +
+             `<button type="button" class="acc acc-copiar" data-ruta="${f.ruta}"
+                      title="Copiar la ruta del archivo">&#128203;</button>`;
+    }
+
+    function filaHTML(f) {
+      // data-archivo es el enlace entre la tabla y el grafico: el nombre de
+      // archivo identifica al clip de forma unica (lleva hidrofono y hora).
+      const sel = f.archivo === estado.seleccion ? ' seleccionada' : '';
+      if (f.estado === 'error') {
+        return `<tr class="fila-error${sel}" data-archivo="${f.archivo}">
+          <td class="col-hora">${f.hora}</td>
+          <td class="col-archivo" title="${f.archivo}">${f.archivo}</td>
+          <td colspan="3" class="err">no se pudo leer el audio${f.detalle_error ? ': ' + f.detalle_error : ''}</td>
+          <td class="col-audio">${accionesHTML(f)}</td>
+        </tr>`;
+      }
+      return `<tr class="${sel.trim()}" data-archivo="${f.archivo}">
+        <td class="col-hora">${f.hora}</td>
+        <td class="col-archivo" title="${f.archivo}">${f.archivo}</td>
+        <td class="col-num">${f.conf_eating.toFixed(1)} %</td>
+        <td class="col-num">${f.conf_aireacion.toFixed(1)} %</td>
+        <td class="col-clase"><span class="badge b-${f.clasificacion}">${f.clasificacion}</span></td>
+        <td class="col-audio">${accionesHTML(f)}</td>
+      </tr>`;
+    }
+
+    function pintarPaginacion(d) {
+      estado.pagina = d.pagina;
+      estado.totalPaginas = d.total_paginas;
+
+      el.rango.textContent = d.total
+        ? `${d.desde_fila}–${d.hasta_fila} de ${d.total}`
+        : 'sin resultados';
+      el.indicador.textContent = `Pagina ${d.pagina} de ${d.total_paginas}`;
+
+      const enPrimera = d.pagina <= 1;
+      const enUltima = d.pagina >= d.total_paginas;
+      el.primera.disabled = enPrimera;
+      el.anterior.disabled = enPrimera;
+      el.siguiente.disabled = enUltima;
+      el.ultima.disabled = enUltima;
+    }
+
+    async function cargar() {
+      const params = new URLSearchParams({
+        hidrofono: estado.hidrofono,
+        dia: estado.dia,
+        pagina: estado.pagina,
+        por_pagina: estado.porPagina,
+      });
+
+      const resp = await fetch(`/api/detecciones?${params}`);
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.error || `HTTP ${resp.status}`);
+      }
+      const d = await resp.json();
+
+      estado.totalTabla = d.total;
+      el.tbody.innerHTML = d.filas.length
+        ? d.filas.map(filaHTML).join('')
+        : '<tr class="vacio"><td colspan="6">Sin detecciones para este filtro.</td></tr>';
+      pintarPaginacion(d);
+    }
+
+    /* --- seleccion cruzada entre grafico y tabla ---
+
+       El clip vive en dos sitios a la vez: una franja del grafico y una fila de
+       la tabla. Seleccionar significa dejarlo visible en LOS DOS, lo que puede
+       obligar a mover la ventana de zoom y a cambiar de pagina. */
+
+    /* En que pagina de la tabla cae un clip.
+
+       Se calcula sin preguntarle al servidor: el grafico ya tiene todos los
+       clips del dia en orden ascendente y la tabla es exactamente ese mismo
+       conjunto al reves, asi que la posicion en la tabla es
+       total - 1 - posicion_en_el_grafico.
+
+       Devuelve null si el grafico no tiene el dia completo (endpoint recortado
+       por su limite): en ese caso la cuenta no seria fiable y es mejor no
+       saltar de pagina que saltar a la equivocada. */
+    function paginaDe(archivo) {
+      if (!clips.length || clips.length !== estado.totalTabla) return null;
+      const i = clips.findIndex(c => c.archivo === archivo);
+      if (i < 0) return null;
+      return Math.floor((clips.length - 1 - i) / estado.porPagina) + 1;
+    }
+
+    // Mueve la ventana de zoom si el clip cayo fuera de ella.
+    function asegurarEnGrafico(archivo) {
+      const c = clips.find(v => v.archivo === archivo);
+      if (!c) return;
+      const h = (c.ms - medianocheMs()) / 3600000;
+      if (h < vista.inicioH || h > vista.inicioH + vista.spanH) {
+        vista.inicioH = Math.min(24 - vista.spanH, Math.max(0, h - vista.spanH / 2));
+      }
+    }
+
+    function marcarFilaSeleccionada(desplazar) {
+      const fila = el.tbody.querySelector('tr.seleccionada');
+      el.tbody.querySelectorAll('tr').forEach(tr => tr.classList.toggle(
+        'seleccionada', tr.dataset.archivo === estado.seleccion));
+      const nueva = el.tbody.querySelector('tr.seleccionada');
+      if (nueva && desplazar) nueva.scrollIntoView({ block: 'nearest' });
+      return nueva;
+    }
+
+    async function seleccionar(archivo, origen) {
+      // Volver a pulsar lo ya seleccionado lo deselecciona.
+      estado.seleccion = estado.seleccion === archivo ? null : archivo;
+
+      if (estado.seleccion) {
+        asegurarEnGrafico(estado.seleccion);
+        const pag = paginaDe(estado.seleccion);
+        if (pag && pag !== estado.pagina) {
+          estado.pagina = pag;
+          await cargar();          // la fila no estaba en la pagina visible
+        }
+      }
+      dibujarGrafico();
+      // Al pulsar en la tabla no se desplaza la tabla: el usuario ya esta
+      // mirando esa fila y moverle el scroll bajo el cursor desorienta.
+      marcarFilaSeleccionada(origen === 'grafico');
+    }
+
+    async function refrescar() {
+      try {
+        // En paralelo: son dos consultas independientes y encadenarlas solo
+        // sumaria latencia. El grafico cubre el dia entero y la tabla una
+        // pagina, por eso son dos endpoints y no uno.
+        await Promise.all([cargar(), cargarGrafico()]);
+        el.conexion.textContent = `actualizado ${new Date().toLocaleTimeString('es-EC')}`;
+        el.conexion.className = 'estado ok';
+      } catch (e) {
+        el.conexion.textContent = `sin conexion: ${e.message}`;
+        el.conexion.className = 'estado error';
+      }
+    }
+
+    // Cambiar cualquier filtro vuelve a la pagina 1: quedarse en la pagina 7 de
+    // un filtro nuevo que quiza solo tiene 2 paginas confunde al usuario.
+    // Tambien se limpia la seleccion: el clip seleccionado pertenecia al
+    // hidrofono o al dia anterior, asi que ya no forma parte de lo que se
+    // muestra. Guardarla haria que reapareciera sola al volver al filtro
+    // original, sin que nadie la haya vuelto a pedir.
+    function cambiarFiltro(fn) {
+      fn();
+      estado.pagina = 1;
+      estado.seleccion = null;
+      refrescar();
+    }
+
+    el.filtroHid.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('button');
+      if (!btn) return;
+      cambiarFiltro(() => {
+        estado.hidrofono = btn.dataset.valor;
+        el.filtroHid.querySelectorAll('button').forEach(b => b.classList.toggle('activo', b === btn));
+      });
+    });
+
+    el.dia.addEventListener('change', () => cambiarFiltro(() => { estado.dia = el.dia.value; }));
+    el.porPagina.addEventListener('change', () => cambiarFiltro(() => {
+      estado.porPagina = parseInt(el.porPagina.value, 10);
+    }));
+
+    function irA(pagina) {
+      estado.pagina = Math.min(Math.max(1, pagina), estado.totalPaginas);
+      refrescar();
+    }
+    el.primera.addEventListener('click', () => irA(1));
+    el.anterior.addEventListener('click', () => irA(estado.pagina - 1));
+    el.siguiente.addEventListener('click', () => irA(estado.pagina + 1));
+    el.ultima.addEventListener('click', () => irA(estado.totalPaginas));
+
+    refrescar();
+    setInterval(refrescar, REFRESH_MS);
+  </script>
+</body>
+</html>

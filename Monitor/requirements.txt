@@ -1,0 +1,9 @@
+# Dependencias del monitor de produccion.
+# TensorFlow/numpy ya vienen de ../Modelo/requirements.txt -- instala ese primero
+# si vas a correr watcher.py o backfill.py en esta maquina.
+#
+# Nota: app.py (el dashboard) NO importa TensorFlow. Si solo vas a servir el
+# dashboard, con Flask + PyMySQL basta.
+
+Flask>=3.0
+PyMySQL>=1.1

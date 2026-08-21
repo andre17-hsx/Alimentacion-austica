@@ -12,3 +12,7 @@ __pycache__/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Monitor: credenciales y logs de produccion
+Monitor/.env
+Monitor/logs/
