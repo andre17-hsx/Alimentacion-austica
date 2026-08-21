@@ -78,15 +78,20 @@ def hidrofono_desde_ruta(ruta):
     return "desconocido"
 
 
-def metadatos(ruta):
+def metadatos(ruta, hidrofono=None):
     """Punto de entrada usado por watcher.py y backfill.py.
+
+    `hidrofono` fija el id en vez de deducirlo: lo pasa el escaner cuando la
+    carpeta raiz del audio ya declara de que hidrofono es (AUDIO_ROOTS con la
+    forma "38=C:uta"). Es mas fiable que deducirlo, porque no depende de la
+    convencion de nombres ni de que exista una subcarpeta llamada "38".
 
     Devuelve (hidrofono, hora_grabacion, origen_hora) donde origen_hora es
     "nombre" o "mtime" -- util para depurar por que una fila muestra una hora
     inesperada."""
     nombre = os.path.basename(ruta)
     parsed = parsear_nombre(nombre)
-    hidrofono = hidrofono_desde_ruta(ruta)
+    hidrofono = hidrofono or hidrofono_desde_ruta(ruta)
 
     if parsed:
         return hidrofono, parsed["hora_grabacion"], "nombre"

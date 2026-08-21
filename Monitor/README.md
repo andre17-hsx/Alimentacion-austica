@@ -93,14 +93,32 @@ Probar un audio suelto (útil para verificar que todo quedó bien conectado):
 python predict.py "C:\ruta\a\38test_06_06_2026 09_28_32 - 09_29_02.wav"
 ```
 
-Cargar el histórico. Mide primero con `--simular`, que no toca nada:
+Cargar el histórico de un rango de fechas. Mide primero con `--simular`, que no
+carga el modelo ni escribe nada:
 
 ```bash
-python backfill.py --dias 7 --simular
+python backfill.py --desde 2026-08-18 --hasta 2026-08-20 --simular
 ```
 
 ```bash
-python backfill.py --dias 7
+python backfill.py --desde 2026-08-18 --hasta 2026-08-20
+```
+
+`--desde` y `--hasta` son días completos e **inclusivos**: `--hasta 2026-08-20`
+incluye todo el día 20. También existe `--dias N` como atajo, pero cuenta
+*horas hacia atrás desde ahora mismo*, no días naturales: a las 15:00,
+`--dias 1` arranca ayer a las 15:00.
+
+Si el rango sale vacío, el comando dice qué fechas sí hay en disco.
+
+**Sobre la lentitud del escaneo**: el árbol se recorre entero antes de filtrar,
+porque los nombres de las carpetas no son predecibles (el mes puede ser `08` o
+`agosto`). Con un archivo histórico grande eso tarda, y por eso hay un contador
+de progreso cada 20 000 archivos. Si solo quieres un día concreto y sabes su
+carpeta, pásala con `--raiz` y te saltas el recorrido completo:
+
+```bash
+python backfill.py --raiz "C:/Users/Administrador/configs/Audios/2026/agosto/18_08_2026" --desde 2026-08-18 --hasta 2026-08-18
 ```
 
 Arrancar el watcher (déjalo corriendo):

@@ -65,9 +65,48 @@ def _env_float(name, default):
 
 
 # --- Rutas ---
-# Raiz de los audios en el servidor. Debajo cuelga el arbol ano/mes/dia/hidrofono,
-# pero el watcher recorre de forma recursiva: no depende de ese formato exacto.
+# Carpetas donde buscar audios. El recorrido es recursivo, asi que da igual
+# cuantos niveles cuelguen debajo (ano/mes/dia/...) ni como se llamen.
+#
+# Se admiten tres formas en el .env:
+#
+#   AUDIO_ROOT=C:\Audios                          una sola raiz
+#   AUDIO_ROOTS=C:\Audios38 ; C:\Audios44         varias raices
+#   AUDIO_ROOTS=38=C:\Audios38 ; 44=C:\Audios44   varias, diciendo de que
+#                                                 hidrofono es cada una
+#
+# La tercera es la recomendada cuando cada hidrofono tiene su propia carpeta:
+# fija el hidrofono por RUTA, sin depender de que el nombre del archivo empiece
+# por "38test_" ni de que exista una subcarpeta llamada "38". Si algun dia
+# cambia la convencion de nombres, las filas se siguen guardando con el
+# hidrofono correcto.
 AUDIO_ROOT = _env("AUDIO_ROOT", r"C:\Users\Administrador\configs\Audios")
+
+
+def _parsear_raices(valor):
+    r"""'38=C:\a ; 44=C:\b' -> [("38", "C:\a"), ("44", "C:\b")].
+
+    Sin el prefijo "hid=" el hidrofono queda en None y se deduce del archivo,
+    como siempre. Se parte por el PRIMER "=" y solo se toma como id si lo de la
+    izquierda parece uno (corto y sin separadores de ruta), para no romper una
+    ruta que contenga un "="."""
+    raices = []
+    for trozo in valor.split(";"):
+        trozo = trozo.strip()
+        if not trozo:
+            continue
+        hid, sep, ruta = trozo.partition("=")
+        hid = hid.strip()
+        if sep and ruta.strip() and len(hid) <= 8 and not any(c in hid for c in "\\/:"):
+            raices.append((hid, ruta.strip()))
+        else:
+            raices.append((None, trozo))
+    return raices
+
+
+_raices_env = _env("AUDIO_ROOTS", "")
+# Lista de (hidrofono_fijo | None, ruta). Es lo que consumen watcher y backfill.
+AUDIO_ROOTS = _parsear_raices(_raices_env) if _raices_env else [(None, AUDIO_ROOT)]
 
 # Modelo entrenado. Por defecto el checkpoint ganador que ya esta en el repo.
 MODEL_PATH = _env("MODEL_PATH", os.path.join(_REPO_ROOT, "Modelo", "trained_model", "best_model.keras"))

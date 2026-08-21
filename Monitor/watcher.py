@@ -22,7 +22,7 @@ from logging.handlers import RotatingFileHandler
 
 import db
 from escaner import listar_audios, procesar_archivo
-from monitor_config import AUDIO_ROOT, INTERVALO_POLLING_S, LOG_PATH
+from monitor_config import AUDIO_ROOTS, INTERVALO_POLLING_S, LOG_PATH
 from predict import Clasificador
 
 log = logging.getLogger("watcher")
@@ -45,16 +45,19 @@ def configurar_logging():
 
 def main():
     ap = argparse.ArgumentParser(description="Vigila la llegada de audios y los clasifica.")
-    ap.add_argument("--raiz", default=AUDIO_ROOT, help="carpeta raiz de audios a vigilar")
+    ap.add_argument("--raiz", default=None,
+                    help="vigilar SOLO esta carpeta, ignorando AUDIO_ROOTS del .env")
     ap.add_argument("--intervalo", type=int, default=INTERVALO_POLLING_S,
                     help="segundos entre pasadas")
     args = ap.parse_args()
 
     configurar_logging()
 
-    if not os.path.isdir(args.raiz):
-        raise SystemExit(f"No existe la carpeta de audios: {args.raiz}\n"
-                         f"Revisa AUDIO_ROOT en Monitor/.env")
+    raices = [(None, args.raiz)] if args.raiz else AUDIO_ROOTS
+    faltan = [r for _hid, r in raices if not os.path.isdir(r)]
+    if faltan:
+        raise SystemExit("No existen estas carpetas de audios:\n  " + "\n  ".join(faltan) +
+                         "\nRevisa AUDIO_ROOT / AUDIO_ROOTS en Monitor/.env")
 
     # Fallar temprano y claro si la BD no esta lista, en vez de descubrirlo
     # cuando llegue el primer audio de madrugada.
@@ -64,7 +67,8 @@ def main():
         raise SystemExit(f"No se pudo conectar a MySQL: {e}\n"
                          f"Revisa las credenciales en Monitor/.env y que hayas corrido schema.sql")
 
-    log.info(f"Vigilando: {args.raiz}")
+    for hid, r in raices:
+        log.info(f"Vigilando: {r}" + (f"   (hidrofono {hid})" if hid else ""))
     log.info(f"Intervalo: {args.intervalo}s   |   Detecciones ya en la BD: {n_previas}")
     log.info("Cargando modelo (tarda unos segundos)...")
     clasificador = Clasificador()
@@ -86,7 +90,7 @@ def main():
             vistos = {}
             nuevos = 0
 
-            for ruta, tamano in listar_audios(args.raiz):
+            for ruta, tamano, hid in listar_audios(raices):
                 vistos[ruta] = tamano
                 if ruta in procesadas:
                     continue
@@ -94,7 +98,7 @@ def main():
                     # Primera vez que lo vemos, o todavia esta creciendo.
                     continue
                 try:
-                    procesar_archivo(ruta, clasificador, log=log.info)
+                    procesar_archivo(ruta, clasificador, hidrofono=hid, log=log.info)
                 except Exception as e:
                     # Un error inesperado en un archivo no debe matar el
                     # servicio: se anota y se sigue con el siguiente.

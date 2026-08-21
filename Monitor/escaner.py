@@ -14,17 +14,26 @@ from datetime import datetime
 import db
 import filenames
 from clasificacion import clasificar
-from monitor_config import AUDIO_ROOT, AUDIO_EXTENSIONS
+from monitor_config import AUDIO_ROOTS, AUDIO_EXTENSIONS
 from predict import ErrorDeAudio
 
 
-def listar_audios(raiz=None):
-    """Itera (ruta, tamano) de todos los audios bajo `raiz`, recursivo.
+def listar_audios(raices=None):
+    """Itera (ruta, tamano, hidrofono) de todos los audios bajo cada raiz.
+
+    `raices` es una lista de (hidrofono_fijo | None, ruta) -- por defecto la de
+    monitor_config.AUDIO_ROOTS. El hidrofono fijo se arrastra desde la raiz
+    hasta cada archivo que cuelgue de ella, que es lo que permite tener una
+    carpeta por hidrofono en vez de un solo arbol.
 
     Usa os.scandir en vez de glob porque devuelve el stat del archivo en la
     misma pasada del sistema de archivos: sobre un arbol con decenas de miles
     de clips eso es la diferencia entre segundos y minutos."""
-    raiz = raiz or AUDIO_ROOT
+    for hid, raiz in (raices or AUDIO_ROOTS):
+        yield from _listar_una_raiz(raiz, hid)
+
+
+def _listar_una_raiz(raiz, hid):
     pila = [raiz]
     while pila:
         actual = pila.pop()
@@ -35,16 +44,18 @@ def listar_audios(raiz=None):
                         pila.append(entry.path)
                     elif entry.name.lower().endswith(AUDIO_EXTENSIONS):
                         try:
-                            yield entry.path, entry.stat().st_size
+                            yield entry.path, entry.stat().st_size, hid
                         except OSError:
                             # El archivo desaparecio entre el scandir y el stat.
                             continue
-        except (PermissionError, FileNotFoundError):
-            # Una carpeta inaccesible no debe tumbar el recorrido completo.
+        except OSError:
+            # Una carpeta inaccesible, una ruta mal escrita en el .env o una
+            # unidad de red caida no deben tumbar el recorrido completo ni el
+            # servicio: se salta esa carpeta y se sigue con las demas.
             continue
 
 
-def procesar_archivo(ruta, clasificador, conn=None, log=print):
+def procesar_archivo(ruta, clasificador, hidrofono=None, conn=None, log=print):
     """Clasifica un wav y guarda el resultado. Devuelve el dict guardado, o None
     si fallo.
 
@@ -53,7 +64,7 @@ def procesar_archivo(ruta, clasificador, conn=None, log=print):
     ademas nadie se enteraria de que hay archivos que el sistema no puede leer."""
     nombre = os.path.basename(ruta)
     try:
-        hidrofono, hora_grabacion, origen = filenames.metadatos(ruta)
+        hidrofono, hora_grabacion, origen = filenames.metadatos(ruta, hidrofono)
     except OSError as e:
         log(f"[error] no se pudo leer metadatos de {nombre}: {e}")
         return None
