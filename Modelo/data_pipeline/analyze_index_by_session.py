@@ -56,6 +56,10 @@ def main():
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--min-clips", type=int, default=10,
                      help="ignora sesiones con menos clips que esto al sacar conclusiones")
+    ap.add_argument("--list-session", default=None,
+                     help="en vez del resumen por sesion, lista los clips concretos de esta "
+                          "sesion ordenados de mas a menos anomalo, para escucharlos (ej. 05_06_2026)")
+    ap.add_argument("--top", type=int, default=20, help="cuantos clips listar con --list-session")
     args = ap.parse_args()
 
     paths = list_class_wavs(ROOT_DIR, args.class_name)
@@ -68,15 +72,34 @@ def main():
     print(f"Auditando {args.class_name}: {total} clips")
     print(f"Anomalo = {args.metric} >= {args.threshold}\n")
 
+    if args.list_session:
+        paths = [p for p in paths if session_key_from_path(p) == args.list_session]
+        if not paths:
+            raise SystemExit(f"No hay clips de la sesion {args.list_session} en {args.class_name}")
+        total = len(paths)
+        print(f"Listando los clips de la sesion {args.list_session} ({total} clips)\n")
+
     step = max(1, total // 20)
     vals = defaultdict(list)
+    por_clip = []
     for i, p in enumerate(paths, start=1):
         x, sr = try_load_wav(p)
         if x is not None:
             m = intensity_from_array(x, sr)
             vals[(session_key_from_path(p), hydrophone_id_from_path(p))].append(m[args.metric])
+            por_clip.append((m[args.metric], m["ratio_db"], m["pct_active"], p))
         if i % step == 0 or i == total:
             print(f"  [{i}/{total}] {100*i/total:.0f}%")
+
+    if args.list_session:
+        por_clip.sort(key=lambda r: -r[0])
+        print(f"\nLos {min(args.top, len(por_clip))} mas anomalos (mas parecidos a eating) primero:")
+        print(f"  {'ratio_db':>9s} {'pct_active':>11s}  archivo")
+        for _v, rd, pa, p in por_clip[:args.top]:
+            print(f"  {rd:9.2f} {pa:10.2f}%  {p}")
+        print(f"\nEscucha estos primero. Si tienen masticacion real, la sesion esta mal")
+        print("etiquetada; si suenan a reposo, el problema es de la metrica en este regimen.")
+        return
 
     filas = []
     for (ses, hid), v in vals.items():

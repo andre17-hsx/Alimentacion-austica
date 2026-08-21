@@ -108,7 +108,7 @@ def analizar(filas, regimen, et_neg, et_pos, m1="ratio_db", m2="pct_active"):
                 mejor = (b, fp, fn, float(t1), float(t2))
 
     b, fp, fn, t1, t2 = mejor
-    print(f"\n  MEJOR COMBINACION (AND):  {m1} >= {t1:.2f}   Y   {m2} >= {t2:.2f}")
+    print(f"\n  Mejor por exactitud balanceada:  {m1} >= {t1:.2f}   Y   {m2} >= {t2:.2f}")
     print(f"    bal.acc={b*100:5.1f}%   falsos positivos={fp*100:5.1f}%   falsos negativos={fn*100:5.1f}%")
 
     solo_mejor = max(
@@ -121,6 +121,36 @@ def analizar(filas, regimen, et_neg, et_pos, m1="ratio_db", m2="pct_active"):
     else:
         print(f"    Cambio {delta:+.1f} puntos sobre la mejor metrica sola -- aqui la combinacion")
         print(f"    NO aporta; usa la metrica sola, es mas simple de mantener y explicar.")
+
+    # --- puntos de operacion con falsos positivos acotados ---
+    #
+    # La exactitud balanceada trata por igual los dos errores, y en alimentacion
+    # NO lo son. Un falso positivo hace que el lazo crea que el camaron sigue
+    # comiendo -> sigue alimentando -> SOBREALIMENTACION, que es justo el fallo
+    # que origino este proyecto. Un falso negativo solo hace que lance tarde o
+    # concluya saciedad antes: mucho menos costoso y recuperable en el siguiente
+    # ciclo. Por eso el umbral operativo se elige acotando FP, no maximizando
+    # bal.acc.
+    print("\n  Puntos de operacion acotando falsos positivos (recomendado para el lazo):")
+    print(f"    {'FP max':>7s} {'FP real':>8s} {'FN':>7s} {'deteccion':>10s}  {m1:>10s}  {m2:>10s}")
+    for fp_max in (0.01, 0.02, 0.05, 0.10):
+        elegido = None
+        for t1c in cand1:
+            neg_ok1, pos_ok1 = n1 >= t1c, p1 >= t1c
+            for t2c in cand2:
+                fp_c = float(np.mean(neg_ok1 & (n2 >= t2c)))
+                if fp_c > fp_max:
+                    continue
+                tp_c = float(np.mean(pos_ok1 & (p2 >= t2c)))
+                if elegido is None or tp_c > elegido[0]:
+                    elegido = (tp_c, fp_c, float(t1c), float(t2c))
+        if elegido is None:
+            print(f"    {fp_max*100:6.0f}%  (no alcanzable con estas metricas)")
+        else:
+            tp_c, fp_c, t1c, t2c = elegido
+            print(f"    {fp_max*100:6.0f}% {fp_c*100:7.1f}% {(1-tp_c)*100:6.1f}% {tp_c*100:9.1f}%  "
+                  f"{t1c:10.2f}  {t2c:10.2f}")
+    print("    Elige la fila cuyo FP toleres: 'deteccion' es cuanto eating real captarias ahi.")
 
 
 def main():
