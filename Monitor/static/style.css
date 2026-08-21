@@ -592,7 +592,7 @@ th.col-audio { text-align: right; }
   flex: 1 1 auto;
   min-width: 0;
 }
-.reproductor audio { height: 32px; flex: 0 0 auto; }
+.reproductor audio { height: 32px; flex: 0 1 auto; min-width: 220px; }
 #rep-cerrar {
   background: transparent;
   border: 0;
@@ -603,3 +603,22 @@ th.col-audio { text-align: right; }
   padding: 0 4px;
 }
 #rep-cerrar:hover { color: var(--texto); }
+
+/* Selector de amplificacion del reproductor. */
+.rep-ganancia {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: .5px;
+  font-weight: 650;
+  color: var(--texto-tenue);
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.rep-ganancia select {
+  padding: 4px 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
