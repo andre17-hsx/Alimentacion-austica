@@ -39,6 +39,18 @@ AIREADOR_BAND_HZ = (700, 8000)
 AIREADOR_WIN_S = 1.0
 AIREADOR_HOP_S = 0.5
 
+# --- Indice de intensidad de alimentacion (feeding_intensity.py) ---
+# Mide CUANTA actividad de masticacion hay, a diferencia del clasificador que solo
+# responde SI/NO (su sigmoide esta saturada por haber entrenado con etiquetas duras
+# 0/1, asi que no sirve como medida de intensidad).
+CLICK_BAND_HZ = (3000, 10000)   # banda donde el click de masticacion domina sobre el aireador
+INTENSITY_WIN_S = 0.005          # ventana de envolvente (5ms): un click dura pocos ms
+INTENSITY_FLOOR_PERCENTILE = 25  # piso de ruido = percentil bajo de la envolvente. Robusto:
+                                  # aguanta clips densos en clicks sin que los propios clicks
+                                  # inflen el piso (a diferencia de mediana+MAD local, que SI
+                                  # se satura -- ver nota en feeding_intensity.py).
+INTENSITY_ACTIVE_DB = 10.0       # cuanto debe superar una ventana al piso para contar como activa
+
 # --- Augmentation (Etapa C: mezcla aditiva Eating + ruido de aireador) ---
 # Rango de elevacion de energia (dB) en AIREADOR_BAND_HZ que el ruido mezclado debe aportar
 # sobre el piso del propio clip de Eating. Calibrado a partir de lo medido entre

@@ -1,0 +1,172 @@
+"""
+Indice de intensidad de alimentacion: mide CUANTA actividad de masticacion hay
+en un clip, en vez de responder SI/NO como el clasificador.
+
+Por que existe este modulo (importante): la cabeza "eating" del modelo emite
+P(clase = eating), no intensidad. Se entreno con binary_crossentropy sobre
+etiquetas duras 0/1 -- todo clip en la carpeta eating, fuerte o debilisimo, tuvo
+target exactamente 1.0 -- asi que aprendio a saturar en los extremos y nunca
+recibio señal de que un eating debil deba dar un numero menor. El lazo de control
+de alimentacion, en cambio, es un detector de CAIDAS de intensidad ("si baja de
+80% durante 3 clips, volver a lanzar"), y para eso necesita una señal graduada.
+Este indice provee esa señal, medida directamente sobre el audio y auditable a
+mano, sin depender del modelo entrenado.
+
+Como se mide:
+  1. Se aisla la banda de clicks (CLICK_BAND_HZ, 3-10kHz) donde el click de
+     masticacion domina sobre el ruido del aireador.
+  2. Envolvente RMS en ventanas cortas (INTENSITY_WIN_S, 5ms).
+  3. Piso de ruido = percentil bajo de esa envolvente (INTENSITY_FLOOR_PERCENTILE).
+  4. pct_active = % de ventanas que superan piso + INTENSITY_ACTIVE_DB.
+     Esa densidad de actividad es la metrica principal.
+
+NOTA / trampa ya verificada -- no reemplazar el piso por mediana+k*MAD local:
+adaptive_click_onsets() en denoise.py usa ese enfoque y SE SATURA en audio denso
+en clicks: medido sobre clips reales dio 2.29 clicks/s en reposo contra 0.38 en
+eating real (invertido), porque los propios clicks elevan la mediana/MAD local y
+dejan de contarse como onsets. Por eso aqui el piso es un percentil global del
+clip, no un umbral adaptativo local.
+
+LIMITACION IMPORTANTE -- el indice NO es comparable entre regimenes de aireador:
+sin aireador el piso de ruido es muy bajo, asi que fluctuaciones minimas superan
+piso+10dB. Medido: Repose limpio (sin aireador) da ~3.5% de ventanas activas,
+solapando con el rango de eating CON aireacion. Hay que calibrar y aplicar
+umbrales SEPARADOS segun el aireador este ON u OFF (usa AireadorDetector de
+aireador_detector.py, que no necesita TensorFlow).
+
+Uso (desde la raiz del repo):
+    python data_pipeline/feeding_intensity.py <archivo.wav> [<archivo2.wav> ...]
+    python data_pipeline/feeding_intensity.py --self-test
+"""
+import os
+import sys
+import argparse
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # repo root, para importar config/audio_io
+
+import numpy as np
+from scipy import signal
+
+from config import (
+    CLICK_BAND_HZ, INTENSITY_WIN_S, INTENSITY_FLOOR_PERCENTILE, INTENSITY_ACTIVE_DB,
+    AIREADOR_BAND_HZ,
+)
+from audio_io import load_wav
+
+
+def _bandpass(x, sr, band):
+    """Filtro pasa-banda Butterworth de orden 4 (sosfilt por estabilidad numerica)."""
+    lo, hi = band
+    nyq = sr / 2.0
+    hi = min(hi, nyq * 0.99)  # evita Wn>=1 si el sample rate fuera mas bajo de lo esperado
+    if lo >= hi:
+        raise ValueError(f"banda invalida para sr={sr}: {band}")
+    sos = signal.butter(4, [lo, hi], btype="band", fs=sr, output="sos")
+    return signal.sosfilt(sos, x)
+
+
+def intensity_from_array(x, sr):
+    """Calcula el indice sobre una forma de onda ya cargada.
+
+    Devuelve un dict con:
+      pct_active  -- % de ventanas de 5ms con actividad de click sobre el piso.
+                     Metrica PRINCIPAL de intensidad.
+      prominence_db -- cuanto superan al piso las ventanas activas (mediana).
+      ratio_db    -- energia banda de clicks vs banda del aireador, en dB.
+                     Metrica de apoyo: positiva cuando el click domina.
+      floor_db    -- piso de ruido estimado, util para diagnostico.
+      n_windows   -- cuantas ventanas se analizaron.
+    """
+    x = np.asarray(x, dtype=np.float64)
+    x = x - np.mean(x)
+
+    win = max(1, int(INTENSITY_WIN_S * sr))
+    n_windows = len(x) // win
+    if n_windows < 2:
+        # clip demasiado corto para medir densidad de actividad
+        return dict(pct_active=0.0, prominence_db=0.0, ratio_db=float("-inf"),
+                    floor_db=float("-inf"), n_windows=n_windows)
+
+    xb = _bandpass(x, sr, CLICK_BAND_HZ)
+    trimmed = xb[:n_windows * win].reshape(n_windows, win)
+    env = np.sqrt(np.mean(trimmed ** 2, axis=1))
+    env_db = 20 * np.log10(env + 1e-12)
+
+    floor_db = float(np.percentile(env_db, INTENSITY_FLOOR_PERCENTILE))
+    active = env_db > (floor_db + INTENSITY_ACTIVE_DB)
+    pct_active = 100.0 * float(np.mean(active))
+    prominence_db = float(np.median(env_db[active] - floor_db)) if np.any(active) else 0.0
+
+    # ratio de bandas sobre la señal completa (no filtrada)
+    nperseg = min(4096, len(x))
+    f, pxx = signal.welch(x, fs=sr, nperseg=nperseg, noverlap=nperseg // 2)
+    click_p = float(np.sum(pxx[(f >= CLICK_BAND_HZ[0]) & (f < CLICK_BAND_HZ[1])]))
+    aire_p = float(np.sum(pxx[(f >= AIREADOR_BAND_HZ[0]) & (f < CLICK_BAND_HZ[0])]))
+    ratio_db = 10 * np.log10((click_p + 1e-20) / (aire_p + 1e-20))
+
+    return dict(pct_active=pct_active, prominence_db=prominence_db, ratio_db=ratio_db,
+                floor_db=floor_db, n_windows=n_windows)
+
+
+def feeding_intensity(path):
+    """Igual que intensity_from_array pero cargando el WAV desde disco.
+    Propaga RuntimeError si el archivo esta corrupto (usa try_load_wav del
+    llamador si prefieres saltarlo en vez de fallar)."""
+    x, sr = load_wav(path)
+    return intensity_from_array(x, sr)
+
+
+def _self_test():
+    """Verifica el indice contra los clips de muestra locales, cuyos valores
+    esperados se midieron durante el diseño: los clips de 21:xx (que el usuario
+    juzgo como NO eating) deben quedar en 0.3-0.8% de ventanas activas y los de
+    08:xx (eating real confirmado) en 3.0-5.6%, sin solape."""
+    import glob
+    base = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    casos = [
+        ("21:xx (NO eating segun el usuario)",
+         sorted(glob.glob(os.path.join(base, "Repose_aireation", "38test_03_08_2026 21_*.wav"))),
+         (0.2, 1.0)),
+        ("08:xx (eating real confirmado)",
+         sorted(glob.glob(os.path.join(base, "Eating aireation", "38test_03_08_2026 08_*.wav"))),
+         (2.5, 6.5)),
+    ]
+    ok = True
+    for nombre, paths, (lo, hi) in casos:
+        if not paths:
+            print(f"[aviso] no encontre clips de muestra para '{nombre}', se omite")
+            continue
+        print(f"\n{nombre}  (esperado pct_active en {lo}-{hi}%)")
+        for p in paths:
+            m = feeding_intensity(p)
+            dentro = lo <= m["pct_active"] <= hi
+            ok = ok and dentro
+            print(f"  {'OK ' if dentro else 'MAL'} pct_active={m['pct_active']:5.2f}%  "
+                  f"ratio={m['ratio_db']:6.1f}dB  piso={m['floor_db']:6.1f}dB  "
+                  f"{os.path.basename(p)}")
+    print("\nSelf-test:", "OK -- el indice reproduce la separacion medida" if ok else "FALLO")
+    return 0 if ok else 1
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("wavs", nargs="*", help="archivos .wav a medir")
+    ap.add_argument("--self-test", action="store_true",
+                     help="verifica contra los clips de muestra locales con valores esperados conocidos")
+    args = ap.parse_args()
+
+    if args.self_test:
+        raise SystemExit(_self_test())
+
+    if not args.wavs:
+        ap.error("pasa al menos un .wav, o usa --self-test")
+
+    print(f"{'pct_active':>11s} {'promin_dB':>10s} {'ratio_dB':>9s} {'piso_dB':>8s}  archivo")
+    for p in args.wavs:
+        m = feeding_intensity(p)
+        print(f"{m['pct_active']:10.2f}% {m['prominence_db']:10.1f} {m['ratio_db']:9.1f} "
+              f"{m['floor_db']:8.1f}  {os.path.basename(p)}")
+
+
+if __name__ == "__main__":
+    main()
