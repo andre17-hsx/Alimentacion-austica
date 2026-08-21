@@ -12,13 +12,43 @@ de alimentacion, en cambio, es un detector de CAIDAS de intensidad ("si baja de
 Este indice provee esa señal, medida directamente sobre el audio y auditable a
 mano, sin depender del modelo entrenado.
 
-Como se mide:
-  1. Se aisla la banda de clicks (CLICK_BAND_HZ, 3-10kHz) donde el click de
-     masticacion domina sobre el ruido del aireador.
+METRICA PRINCIPAL: ratio_db
+  Energia en la banda de clicks (3-10kHz) contra la banda media/del aireador
+  (0.7-3kHz), en dB. Elegida empiricamente con sweep_intensity_features.py
+  sobre ~300 clips por clase, midiendo AUC por regimen:
+
+      metrica         AUC aireador OFF   AUC aireador ON
+      ratio_db             0.869              0.985
+      pct_active_10        0.555              0.985
+
+  Es la unica candidata que funciona en AMBOS regimenes, y ademas:
+  - Es invariante a ganancia (es un cociente de dos bandas), asi que no la
+    afecta que el hidrofono 44 grabe 5-10dB mas fuerte que el 38.
+  - Tiene un punto de corte fisicamente interpretable cerca de 0 dB: negativo
+    = domina la banda del aireador/fondo, positivo = domina la banda del click.
+    Medido: repose -4.12 / eating +4.63 (OFF), repose_aireation -4.50 /
+    eating_aireation +1.17 (ON). El signo se invierte en los dos regimenes.
+  - Ordena correctamente el caso que origino todo: los clips disputados de las
+    21:xx dan -2.0 a -2.7 dB (no eating) y los confirmados de 08:xx dan +2.7 a
+    +4.1 dB (eating), coincidiendo con el juicio del usuario.
+
+METRICA SECUNDARIA: pct_active
+  Densidad de ventanas de 5ms con actividad sobre el piso de ruido del clip.
+  Excelente con aireador ON (AUC 0.985) pero INUTIL con aireador OFF (0.555):
+  sin aireador el piso esta al limite del ambiente/sensor y cualquier
+  fluctuacion lo supera. Se conserva porque aporta informacion de densidad
+  temporal que ratio_db no captura, pero NO debe usarse sola en regimen OFF.
+  Se calcula asi:
+  1. Se aisla la banda de clicks (CLICK_BAND_HZ, 3-10kHz).
   2. Envolvente RMS en ventanas cortas (INTENSITY_WIN_S, 5ms).
   3. Piso de ruido = percentil bajo de esa envolvente (INTENSITY_FLOOR_PERCENTILE).
   4. pct_active = % de ventanas que superan piso + INTENSITY_ACTIVE_DB.
-     Esa densidad de actividad es la metrica principal.
+
+NO USAR rms_band_db como indice: en el barrido dio AUC 0.998 en regimen ON,
+pero SEPARANDO AL REVES (eating_aireation ~9dB mas bajo que repose_aireation).
+Eso no es actividad de masticacion: los clips reales de eating_aireation vienen
+todos de una sola sesion (03/08, 09-12h, hidrofono 38) y esa metrica esta
+separando la SESION, no el comportamiento. Es un confundidor, no una señal.
 
 NOTA / trampa ya verificada -- no reemplazar el piso por mediana+k*MAD local:
 adaptive_click_onsets() en denoise.py usa ese enfoque y SE SATURA en audio denso

@@ -133,7 +133,9 @@ def reportar(filas, regimen, etiqueta_neg, etiqueta_pos, nombres):
         # si la metrica separa "al reves", |AUC-0.5| igual mide poder de separacion
         a_efectiva = max(a, 1 - a)
         invertida = a < 0.5
-        m = mejor_umbral(neg, pos) if not invertida else mejor_umbral(-pos, -neg)
+        # si separa invertida, se niegan AMBOS grupos manteniendo sus roles
+        # (negar intercambiando roles seria un doble swap y daria bal.acc ~50%).
+        m = mejor_umbral(neg, pos) if not invertida else mejor_umbral(-neg, -pos)
         bal = m[1] if m else float("nan")
         resultados.append((a_efectiva, a, invertida, n, bal, np.mean(neg), np.mean(pos)))
 

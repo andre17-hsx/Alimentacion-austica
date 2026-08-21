@@ -110,12 +110,12 @@ def mejor_umbral(neg, pos):
     return mejor
 
 
-def analizar_regimen(filas, nombre_regimen, etiqueta_neg, etiqueta_pos):
+def analizar_regimen(filas, nombre_regimen, etiqueta_neg, etiqueta_pos, metrica="ratio_db"):
     print(f"\n--- Regimen: {nombre_regimen} ---")
-    neg = np.array([f["pct_active"] for f in filas if f["label"] == etiqueta_neg])
-    pos = np.array([f["pct_active"] for f in filas if f["label"] == etiqueta_pos])
+    neg = np.array([f[metrica] for f in filas if f["label"] == etiqueta_neg])
+    pos = np.array([f[metrica] for f in filas if f["label"] == etiqueta_pos])
 
-    print("  pct_active (% de ventanas con actividad de click):")
+    print(f"  {metrica}:")
     resumen(neg, f"{etiqueta_neg} (sin eating)")
     resumen(pos, f"{etiqueta_pos} (con eating)")
 
@@ -128,16 +128,16 @@ def analizar_regimen(filas, nombre_regimen, etiqueta_neg, etiqueta_pos):
     m = mejor_umbral(neg, pos)
     if m:
         t, bal, fp, fn = m
-        print(f"  Mejor umbral: pct_active >= {t:.2f}%  ->  exactitud balanceada {bal*100:.1f}%  "
+        print(f"  Mejor umbral: {metrica} >= {t:.2f}  ->  exactitud balanceada {bal*100:.1f}%  "
               f"(falsos positivos {fp*100:.1f}%, falsos negativos {fn*100:.1f}%)")
 
     solape_lo, solape_hi = np.percentile(pos, 10), np.percentile(neg, 90)
     if solape_hi < solape_lo:
-        print(f"  Sin solape entre p90 de '{etiqueta_neg}' ({solape_hi:.2f}%) y "
-              f"p10 de '{etiqueta_pos}' ({solape_lo:.2f}%) -- separacion holgada.")
+        print(f"  Sin solape entre p90 de '{etiqueta_neg}' ({solape_hi:.2f}) y "
+              f"p10 de '{etiqueta_pos}' ({solape_lo:.2f}) -- separacion holgada.")
     else:
-        print(f"  Zona de solape: p90 de '{etiqueta_neg}'={solape_hi:.2f}% supera "
-              f"p10 de '{etiqueta_pos}'={solape_lo:.2f}% -- hay clips ambiguos.")
+        print(f"  Zona de solape: p90 de '{etiqueta_neg}'={solape_hi:.2f} supera "
+              f"p10 de '{etiqueta_pos}'={solape_lo:.2f} -- hay clips ambiguos.")
 
 
 def main():
@@ -146,10 +146,16 @@ def main():
                      help="maximo de clips por clase (para una corrida rapida de prueba)")
     ap.add_argument("--out-csv", default=None,
                      help="guarda las metricas por clip en un CSV para inspeccion posterior")
+    ap.add_argument("--metric", default="ratio_db",
+                     choices=["ratio_db", "pct_active", "prominence_db"],
+                     help="metrica a calibrar. Default ratio_db: es la unica que funciona en "
+                          "ambos regimenes segun sweep_intensity_features.py (AUC 0.869 OFF / "
+                          "0.985 ON), y es invariante a la ganancia del hidrofono")
     args = ap.parse_args()
 
     print(f"ROOT_DIR = {ROOT_DIR}")
-    print(f"Umbral de actividad: piso + {INTENSITY_ACTIVE_DB:.0f} dB\n")
+    print(f"Metrica calibrada: {args.metric}")
+    print(f"(pct_active usa piso + {INTENSITY_ACTIVE_DB:.0f} dB)\n")
 
     filas = []
     for folder, etiqueta, _aire, _eat in CLASES:
@@ -158,16 +164,21 @@ def main():
     if not filas:
         raise SystemExit("No se pudo medir ningun clip. Revisa ROOT_DIR y los nombres de clase en config.py")
 
-    analizar_regimen(filas, "aireador OFF", "repose", "eating")
-    analizar_regimen(filas, "aireador ON", "repose_aireation", "eating_aireation")
+    analizar_regimen(filas, "aireador OFF", "repose", "eating", args.metric)
+    analizar_regimen(filas, "aireador ON", "repose_aireation", "eating_aireation", args.metric)
 
-    print("\n--- Comparacion entre regimenes (por que hay que calibrar por separado) ---")
+    print(f"\n--- Comparacion entre regimenes ({args.metric} por clase) ---")
     for etiqueta in ("repose", "eating", "repose_aireation", "eating_aireation"):
-        vals = np.array([f["pct_active"] for f in filas if f["label"] == etiqueta])
+        vals = np.array([f[args.metric] for f in filas if f["label"] == etiqueta])
         resumen(vals, etiqueta)
-    print("  Si el rango de 'repose' (sin aireador) se parece al de 'eating_aireation', es")
-    print("  justamente por lo que documentamos: sin aireador el piso es bajisimo. Por eso")
-    print("  el umbral debe elegirse POR REGIMEN, nunca uno solo global.")
+    if args.metric == "ratio_db":
+        print("  Con ratio_db lo esperable es el mismo patron de signo en AMBOS regimenes:")
+        print("  negativo sin eating, positivo con eating. Si es asi, el corte vive cerca de")
+        print("  0 dB y es interpretable ('domina la banda del click o la del fondo').")
+    else:
+        print("  Ojo: pct_active NO es comparable entre regimenes (sin aireador el piso es")
+        print("  bajisimo y 'repose' limpio marca mas actividad que 'eating_aireation').")
+        print("  Con esa metrica el umbral debe elegirse POR REGIMEN, nunca uno global.")
 
     if args.out_csv:
         campos = ["file", "label", "pct_active", "prominence_db", "ratio_db", "floor_db", "n_windows"]
