@@ -1,0 +1,540 @@
+/* Estilos del dashboard. Sin dependencias externas: el servidor puede no tener
+   salida a internet y una CDN caida dejaria la pagina sin formato. */
+
+:root {
+  --fondo: #f4f6f9;
+  --panel: #ffffff;
+  --panel-alt: #f7f9fc;
+  --borde: #e2e8f0;
+  --borde-fuerte: #cbd5e1;
+
+  /* El texto de la tabla usa --texto (casi negro). Los grises claros quedan
+     reservados para el cromo -- encabezados de columna, etiquetas de filtros,
+     el pie de la paginacion -- que sirve de marco y no debe competir con los
+     datos. */
+  --texto: #0f172a;
+  --texto-medio: #334155;
+  --texto-tenue: #64748b;
+
+  /* --- Paleta de las 4 clases ---
+     Familias elegidas para el dominio: verde = eating, turquesa =
+     eating_aireation, azul = repose_aireation, gris = repose.
+
+     Los tonos exactos se verificaron con el validador de paletas del skill de
+     dataviz sobre la superficie blanca de la tabla y con --pairs all (los
+     badges aparecen salteados en la columna, no en pares adyacentes fijos):
+     los tres cromaticos pasan las seis comprobaciones, con un peor par de
+     DeltaE 17.9 tanto en vision normal como en deuteranopia.
+
+     El turquesa es #12b5c8 (tirando a cian) y no un verde-azulado tipo
+     #1baf7a: ese ultimo tambien pasa, pero se acerca al verde de eating
+     (DeltaE 15.6, casi el piso de 15). Correr el paso hacia el cian sube el
+     peor par a 17.9 y deja las dos clases de "eating" claramente separables.
+
+     El verde y el azul se oscurecieron un paso (#008300 -> #0a8a0a,
+     #2a78d6 -> #1d63c0) para que las franjas del grafico se despeguen del
+     fondo claro. El par revalidado da DeltaE 29.3 en vision normal y 27.0 en
+     protanopia, con ambos por encima de 3:1 de contraste.
+
+     Ojo: el grafico solo usa verde/azul/gris. El turquesa vive unicamente en
+     el badge de la tabla, porque en el grafico eating_aireation se dibuja
+     verde (ver la regla de altura en dashboard.html).
+
+     Referencia de lo que NO pasa, para no reintroducirlo: naranja + rojo da
+     DeltaE 7.1 en vision normal, y naranja + amarillo 13.7. Si se agrega una
+     quinta clase, volver a correr el validador sobre el set completo en vez de
+     elegir un tono a ojo.
+
+     Los -texto son pasos OSCUROS de cada familia, no el tono puro: el badge
+     pinta texto sobre su propio fondo suave, y ahi lo que manda es el
+     contraste. Los cuatro estan entre 5.8:1 y 6.9:1 (minimo 4.5). Un tono
+     claro de la misma familia se ve bien como relleno, pero usado como texto
+     sobre el fondo suave puede caer a ~1.6:1 y volverse ilegible. */
+  --c-eating:           #0a8a0a;  /* verde    */
+  --c-eating-suave:     #e9f6ea;
+  --c-eating-borde:     #bfe3c2;
+  --c-eating-texto:     #14671a;
+
+  --c-ambos:            #12b5c8;  /* turquesa: eating + aireacion a la vez */
+  --c-ambos-suave:      #e2f5f8;
+  --c-ambos-borde:      #b7e2ea;
+  --c-ambos-texto:      #0b6773;
+
+  --c-aireacion:        #1d63c0;  /* azul     */
+  --c-aireacion-suave:  #e9f1fc;
+  --c-aireacion-borde:  #c2d9f4;
+  --c-aireacion-texto:  #1a5497;
+
+  /* repose es el estado nulo (no pasa nada): gris neutro a proposito, para que
+     no compita visualmente con las clases que si son un evento. */
+  --c-repose:           #475569;
+  --c-repose-fuerte:    #d3dbe4;  /* relleno del gris en el grafico */
+  --c-repose-suave:     #f1f5f9;
+  --c-repose-borde:     #dbe3ec;
+
+  --ok: #0ca30c;
+  --alerta: #d03b3b;
+  --aviso: #b45309;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  padding: 0 22px 32px;
+  background: var(--fondo);
+  color: var(--texto);
+  font: 14px/1.5 "Segoe UI", system-ui, sans-serif;
+}
+
+/* --- encabezado --- */
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-end;
+  justify-content: space-between;
+  padding: 22px 0 16px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--borde);
+}
+
+h1 { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: .2px; }
+.sub { margin: 4px 0 0; color: var(--texto-tenue); font-size: 13px; }
+
+.estado { font-size: 12px; color: var(--texto-tenue); }
+.estado.ok::before { content: "\25CF"; color: var(--ok); margin-right: 5px; }
+.estado.error { color: var(--alerta); }
+.estado.error::before { content: "\25CF"; margin-right: 5px; }
+
+/* --- barra de filtros --- */
+
+.filtros {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  background: var(--panel);
+  border: 1px solid var(--borde);
+  border-radius: 10px;
+}
+
+.grupo { display: flex; align-items: center; gap: 8px; }
+.etiqueta {
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: .6px;
+  color: var(--texto-tenue);
+  font-weight: 650;
+}
+
+/* Selector de hidrofono: siempre uno de los dos, nunca "todos". Por eso es un
+   segmentado y no una lista con opcion vacia. */
+.segmentado {
+  display: inline-flex;
+  border: 1px solid var(--borde-fuerte);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--panel-alt);
+}
+.segmentado button {
+  border: 0;
+  background: transparent;
+  padding: 6px 20px;
+  font: inherit;
+  font-weight: 650;
+  color: var(--texto-medio);
+  cursor: pointer;
+  border-right: 1px solid var(--borde);
+}
+.segmentado button:last-child { border-right: 0; }
+.segmentado button:hover:not(.activo) { background: #eef2f8; color: var(--texto); }
+.segmentado button.activo { background: var(--c-aireacion); color: #fff; }
+
+input[type="date"], select {
+  background: var(--panel);
+  color: var(--texto);
+  border: 1px solid var(--borde-fuerte);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+input[type="date"]:focus, select:focus {
+  outline: 2px solid rgba(42,120,214,.35);
+  outline-offset: 1px;
+}
+
+/* --- tabla --- */
+
+main {
+  background: var(--panel);
+  border: 1px solid var(--borde);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+/* La tabla scrollea dentro del panel: asi la paginacion de abajo y los filtros
+   de arriba quedan siempre visibles. */
+.tabla-wrap { max-height: 70vh; overflow: auto; }
+
+/* table-layout:fixed hace que las columnas respeten los anchos de abajo en vez
+   de estirarse con el contenido. min-width es su contrapeso: sin el, en una
+   pantalla angosta las columnas fijas se comen todo el ancho y la de Archivo
+   (que no tiene ancho propio, se queda con el sobrante) colapsa a cero y
+   desaparece. Con min-width, la tabla scrollea horizontalmente dentro de
+   .tabla-wrap en vez de perder una columna. */
+table {
+  width: 100%;
+  min-width: 720px;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel-alt);
+  text-align: left;
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: .6px;
+  color: var(--texto-tenue);
+  font-weight: 650;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--borde-fuerte);
+  white-space: nowrap;
+}
+
+/* Los datos van en el tono mas oscuro; el gris se queda para el cromo. */
+tbody td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--borde);
+  font-size: 13px;
+  color: var(--texto);
+}
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr:hover { background: var(--panel-alt); }
+
+.col-hora  { width: 96px;  white-space: nowrap; font-variant-numeric: tabular-nums; }
+.col-num   { width: 165px; text-align: center; white-space: nowrap;
+             font-variant-numeric: tabular-nums; font-weight: 600; }
+.col-clase { width: 172px; text-align: center; white-space: nowrap; }
+th.col-num { text-align: right; }
+
+/* El nombre de archivo es largo; se queda con el espacio sobrante, se trunca
+   con puntos suspensivos y el nombre completo va en el tooltip (title). */
+.col-archivo {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- badges de clasificacion --- */
+
+.badge {
+  display: inline-block;
+  font-size: 11.5px;
+  font-weight: 650;
+  padding: 2px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--borde);
+  background: #f1f5f9;
+  color: var(--texto-medio);
+}
+.b-eating           { background: var(--c-eating-suave);    color: var(--c-eating-texto);    border-color: var(--c-eating-borde); }
+.b-eating_aireation { background: var(--c-ambos-suave);     color: var(--c-ambos-texto);     border-color: var(--c-ambos-borde); }
+.b-repose_aireation { background: var(--c-aireacion-suave); color: var(--c-aireacion-texto); border-color: var(--c-aireacion-borde); }
+.b-repose           { background: var(--c-repose-suave);    color: var(--c-repose);          border-color: var(--c-repose-borde); }
+
+.fila-error td { color: var(--aviso); background: #fffaf0; }
+.err { font-style: italic; font-size: 12px; }
+.vacio td { text-align: center; color: var(--texto-tenue); padding: 30px; font-style: italic; }
+
+/* --- paginacion --- */
+
+.paginacion {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 14px;
+  border-top: 1px solid var(--borde);
+  background: var(--panel-alt);
+}
+
+.rango { font-size: 12.5px; color: var(--texto-medio); font-variant-numeric: tabular-nums; }
+.botones { display: flex; align-items: center; gap: 7px; }
+.indicador {
+  font-size: 12.5px;
+  color: var(--texto-medio);
+  padding: 0 6px;
+  min-width: 130px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.paginacion button {
+  background: var(--panel);
+  border: 1px solid var(--borde-fuerte);
+  border-radius: 8px;
+  padding: 6px 13px;
+  font: inherit;
+  font-weight: 650;
+  color: var(--texto);
+  cursor: pointer;
+}
+.paginacion button:hover:not(:disabled) {
+  background: var(--c-aireacion-suave);
+  border-color: var(--c-aireacion);
+  color: var(--c-aireacion);
+}
+/* Deshabilitado de verdad, no solo atenuado: el cursor tambien cambia, para que
+   se note que en la primera pagina "Anterior" no va a hacer nada. */
+.paginacion button:disabled { opacity: .45; cursor: default; }
+
+/* --- linea de tiempo del dia --- */
+
+.grafico {
+  background: var(--panel);
+  border: 1px solid var(--borde);
+  border-radius: 10px;
+  padding: 13px 14px 8px;
+  margin-bottom: 14px;
+}
+
+.grafico-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.grafico-titulo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
+.grafico-head h2 { margin: 0; font-size: 14px; font-weight: 650; }
+
+/* --- controles de zoom --- */
+.zoom { display: flex; gap: 5px; }
+.zoom button {
+  min-width: 30px;
+  height: 28px;
+  padding: 0 8px;
+  background: var(--panel);
+  border: 1px solid var(--borde-fuerte);
+  border-radius: 7px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1;
+  color: var(--texto-medio);
+  cursor: pointer;
+}
+.zoom button:hover:not(:disabled) {
+  background: var(--c-aireacion-suave);
+  border-color: var(--c-aireacion);
+  color: var(--c-aireacion);
+}
+.zoom button:disabled { opacity: .4; cursor: default; }
+#zoom-reset { font-size: 11.5px; }
+.grafico-sub { font-size: 12px; color: var(--texto-tenue); font-variant-numeric: tabular-nums; }
+
+/* Leyenda siempre visible: con 4 clases la identidad no puede depender solo
+   del color (ademas la tabla de abajo es la vista alternativa). */
+.leyenda { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 9px; }
+.leyenda-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--texto-medio);
+}
+/* Una clase que no aparece hoy se atenua pero no se quita: que la leyenda
+   cambie de contenido entre dias dificulta compararlos. */
+.leyenda-item.ausente { opacity: .38; }
+.swatch { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+/* La regla de altura no es adivinable mirando el dibujo, asi que se dice una
+   vez aqui en vez de repetirla en cada tooltip. */
+.leyenda-nota { font-size: 11px; color: var(--texto-tenue); margin-left: auto; }
+
+.lienzo { position: relative; }
+#svg-grafico { display: block; }
+
+/* Relleno de cada franja y de su muestra en la leyenda: un solo lugar por
+   clase, compartido por el grafico y la leyenda. */
+.f-eating           { fill: var(--c-eating);        background: var(--c-eating); }
+.f-eating_aireation { fill: var(--c-ambos);         background: var(--c-ambos); }
+.f-repose_aireation { fill: var(--c-aireacion);     background: var(--c-aireacion); }
+.f-repose           { fill: var(--c-repose-fuerte); background: var(--c-repose-fuerte); }
+.f-error            { fill: var(--aviso);           background: var(--aviso); }
+
+/* Borde de cada franja: un paso mas oscuro de su propio relleno. Ademas de
+   perfilarla, es lo que hace legible una franja muy baja (un repose de 2 %),
+   donde casi todo lo que se ve es el borde. */
+.franja { stroke-width: 1; }
+.franja.f-eating           { stroke: #06590a; }
+.franja.f-eating_aireation { stroke: #0b6773; }
+.franja.f-repose_aireation { stroke: #14477f; }
+.franja.f-repose           { stroke: #9fadbd; }
+.franja.f-error            { stroke: #8a4008; }
+/* Las muestras de la leyenda llevan el mismo borde, para que el swatch se
+   parezca a la franja que representa y no a un cuadro plano. */
+.swatch { border: 1px solid rgba(15, 23, 42, .22); }
+
+
+/* Guias de 50 % y 100 %: sin ellas la altura de una franja no se puede leer,
+   solo comparar. Van por DEBAJO de las franjas y en tono muy tenue. */
+.guia { stroke: var(--borde); stroke-width: 1; stroke-dasharray: 3 3; }
+.guia-texto { fill: var(--texto-tenue); font-size: 9.5px; font-variant-numeric: tabular-nums; }
+
+.eje-linea { stroke: var(--borde-fuerte); stroke-width: 1; }
+.eje-marca { stroke: var(--borde-fuerte); stroke-width: 1; }
+.eje-texto { fill: var(--texto-tenue); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+
+/* Marca del clip apuntado. Va encima de las franjas y no altera el layout. */
+.realce { fill: var(--texto); opacity: .85; pointer-events: none; }
+
+.tip {
+  position: absolute;
+  top: 4px;
+  z-index: 5;
+  min-width: 190px;
+  padding: 8px 10px;
+  background: var(--panel);
+  border: 1px solid var(--borde-fuerte);
+  border-radius: 8px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, .13);
+  font-size: 12px;
+  /* El tooltip nunca debe robarle el puntero al lienzo: si lo hiciera,
+     acercarse a el dispararia pointerleave y el tooltip parpadearia. */
+  pointer-events: none;
+}
+.tip-cab { font-weight: 650; font-variant-numeric: tabular-nums; color: var(--texto); }
+.tip-archivo {
+  font-size: 10.5px;
+  color: var(--texto-tenue);
+  margin-bottom: 5px;
+  word-break: break-all;
+}
+.tip-fila {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  color: var(--texto-tenue);
+  line-height: 1.65;
+}
+/* El valor manda sobre la etiqueta: quien mira el tooltip ya sabe que fila es
+   y lo que busca es el numero. */
+.tip-valor { color: var(--texto); font-weight: 650; font-variant-numeric: tabular-nums; }
+/* Marca cual de los dos porcentajes es el que dibuja la altura de esa franja,
+   para que el tooltip no parezca contradecir lo que se ve. */
+.tip-activa { color: var(--texto); }
+.tip-activa::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  width: 3px;
+  height: 12px;
+  margin-top: 3px;
+  border-radius: 2px;
+  background: var(--c-aireacion);
+}
+.tip-fila { position: relative; padding-left: 9px; }
+
+/* --- barra para deslizar el grafico --- */
+
+.barra-desliz {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 14px;
+  margin: 8px 0 2px;
+  background: transparent;
+  cursor: grab;
+}
+.barra-desliz:active { cursor: grabbing; }
+.barra-desliz:disabled { cursor: default; opacity: .45; }
+
+/* La pista y el tirador se estilan por separado en WebKit y en Firefox; no se
+   pueden juntar en una sola regla porque un selector desconocido invalida el
+   bloque entero en el otro motor. */
+.barra-desliz::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 4px;
+  background: var(--borde);
+}
+.barra-desliz::-moz-range-track {
+  height: 6px;
+  border-radius: 4px;
+  background: var(--borde);
+}
+.barra-desliz::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 34px;      /* ancho, para agarrarlo facil con el raton */
+  height: 14px;
+  margin-top: -4px; /* centra el tirador sobre la pista de 6px */
+  border-radius: 7px;
+  background: var(--c-aireacion);
+  border: 2px solid var(--panel);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, .28);
+}
+.barra-desliz::-moz-range-thumb {
+  width: 34px;
+  height: 14px;
+  border-radius: 7px;
+  background: var(--c-aireacion);
+  border: 2px solid var(--panel);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, .28);
+}
+.barra-desliz:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--c-aireacion); outline-offset: 2px; }
+.barra-desliz:focus-visible::-moz-range-thumb { outline: 2px solid var(--c-aireacion); outline-offset: 2px; }
+
+/* Aviso de que una franja representa a varios clips agrupados. */
+.tip-pie {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px solid var(--borde);
+  font-size: 10.5px;
+  color: var(--texto-tenue);
+}
+
+/* Aviso de la forma en que esta dibujado el grafico (barras o perfil). Sin
+   esto, pasar de barras a perfil al alejar parece un fallo de dibujo. */
+.grafico-forma {
+  font-size: 10.5px;
+  color: var(--texto-tenue);
+  padding: 1px 8px;
+  border: 1px solid var(--borde);
+  border-radius: 20px;
+  background: var(--panel-alt);
+  white-space: nowrap;
+}
+
+/* El perfil son columnas de 1px pegadas: sin borde, porque un borde de 1px en
+   una columna de 1px la volveria toda borde y se perderia el color. */
+.perfil { stroke: none; }
+
+/* --- seleccion cruzada entre grafico y tabla --- */
+
+/* Marca del clip seleccionado en el grafico. Es una linea de alto completo y
+   no un resaltado de la barra: en modo perfil no hay barra que resaltar, y la
+   marca tiene que verse igual en las dos formas de dibujo. */
+.sel-linea { stroke: var(--texto); stroke-width: 2; }
+.sel-punta { fill: var(--texto); }
+
+/* Fila seleccionada. El borde izquierdo es lo que la hace encontrable de un
+   vistazo al saltar de pagina; el fondo solo no basta en una tabla larga. */
+tbody tr[data-archivo] { cursor: pointer; }
+tbody tr.seleccionada,
+tbody tr.seleccionada:hover {
+  background: var(--c-aireacion-suave);
+  box-shadow: inset 3px 0 0 var(--texto);
+}
+tbody tr.seleccionada td { font-weight: 650; }

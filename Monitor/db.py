@@ -1,0 +1,216 @@
+"""
+Acceso a MySQL. Toda consulta del sistema pasa por aqui.
+
+Se usa PyMySQL (driver puro Python) en vez de mysql-connector o mysqlclient:
+no necesita compilador ni cliente de MySQL instalado, que es lo que menos
+queremos pelear en un servidor Windows que ya tiene el entorno de TensorFlow
+armado y funcionando.
+"""
+import contextlib
+from datetime import datetime
+
+import pymysql
+from pymysql.cursors import DictCursor
+
+from monitor_config import MYSQL, DASHBOARD_MAX_FILAS
+
+
+@contextlib.contextmanager
+def conexion():
+    """Conexion de vida corta con commit/rollback automatico.
+
+    Deliberadamente no se mantiene una conexion global viva: el watcher pasa
+    minutos sin escribir y MySQL cierra conexiones ociosas (wait_timeout), lo
+    que produciria un 'MySQL server has gone away' justo cuando llega el
+    primer audio despues de un rato de calma."""
+    conn = pymysql.connect(
+        host=MYSQL["host"],
+        port=MYSQL["port"],
+        user=MYSQL["user"],
+        password=MYSQL["password"],
+        database=MYSQL["database"],
+        charset="utf8mb4",
+        cursorclass=DictCursor,
+        autocommit=False,
+    )
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def verificar_conexion():
+    """Falla temprano y con un mensaje claro si la BD no esta lista.
+
+    Se llama al arrancar watcher.py y app.py: es mucho mejor morir en el
+    arranque que descubrir que la tabla no existe recien cuando llegue el
+    primer audio a las 3 de la manana."""
+    with conexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS n FROM detecciones")
+            return cur.fetchone()["n"]
+
+
+# INSERT idempotente: la clave es UNIQUE KEY uq_ruta. Reprocesar un archivo
+# (watcher reiniciado, backfill corrido dos veces) actualiza la fila existente
+# en vez de duplicarla, asi que no hay que llevar ningun registro aparte de
+# "que archivos ya vi" -- el estado vive en la BD.
+_SQL_GUARDAR = """
+INSERT INTO detecciones
+    (ruta, archivo, hidrofono, hora_grabacion, hora_procesado,
+     conf_eating, conf_aireacion, clasificacion, estado, detalle_error)
+VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+ON DUPLICATE KEY UPDATE
+    archivo        = VALUES(archivo),
+    hidrofono      = VALUES(hidrofono),
+    hora_grabacion = VALUES(hora_grabacion),
+    hora_procesado = VALUES(hora_procesado),
+    conf_eating    = VALUES(conf_eating),
+    conf_aireacion = VALUES(conf_aireacion),
+    clasificacion  = VALUES(clasificacion),
+    estado         = VALUES(estado),
+    detalle_error  = VALUES(detalle_error)
+"""
+
+
+def guardar_deteccion(ruta, archivo, hidrofono, hora_grabacion,
+                      conf_eating, conf_aireacion, clasificacion,
+                      estado="ok", detalle_error=None, conn=None):
+    """Inserta (o actualiza) una deteccion.
+
+    `conn` opcional permite reusar una sola conexion en un lote grande
+    (backfill.py) en vez de abrir una por archivo."""
+    args = (
+        ruta, archivo, hidrofono, hora_grabacion, datetime.now().replace(microsecond=0),
+        conf_eating, conf_aireacion, clasificacion, estado, detalle_error,
+    )
+    if conn is not None:
+        with conn.cursor() as cur:
+            cur.execute(_SQL_GUARDAR, args)
+        return
+    with conexion() as c:
+        with c.cursor() as cur:
+            cur.execute(_SQL_GUARDAR, args)
+
+
+def rutas_registradas(conn=None):
+    """Set de rutas ya procesadas. El watcher lo carga UNA vez al arrancar y lo
+    mantiene en memoria: consultar la BD por cada archivo de cada pasada seria
+    absurdo cuando hay decenas de miles de clips historicos."""
+    sql = "SELECT ruta FROM detecciones"
+    if conn is not None:
+        with conn.cursor() as cur:
+            cur.execute(sql)
+            return {r["ruta"] for r in cur.fetchall()}
+    with conexion() as c:
+        with c.cursor() as cur:
+            cur.execute(sql)
+            return {r["ruta"] for r in cur.fetchall()}
+
+
+def _filtros(hidrofono, desde, hasta):
+    """Fragmento WHERE compartido por listar/contar/resumen, para que las tres
+    consultas no puedan desincronizarse (que el conteo no coincida con las
+    filas mostradas es justo el bug clasico de una tabla paginada)."""
+    sql, args = [], []
+    if hidrofono:
+        sql.append("AND hidrofono = %s")
+        args.append(hidrofono)
+    if desde:
+        sql.append("AND hora_grabacion >= %s")
+        args.append(desde)
+    if hasta:
+        sql.append("AND hora_grabacion < %s")
+        args.append(hasta)
+    return " ".join(sql), args
+
+
+def contar_detecciones(hidrofono=None, desde=None, hasta=None):
+    """Total de filas que cumplen el filtro. Lo necesita el paginador para saber
+    cuantas paginas hay."""
+    where, args = _filtros(hidrofono, desde, hasta)
+    with conexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute(f"SELECT COUNT(*) AS n FROM detecciones WHERE 1=1 {where}", args)
+            return cur.fetchone()["n"]
+
+
+def listar_detecciones(hidrofono=None, desde=None, hasta=None, limite=None, offset=0):
+    """Una pagina de filas, mas reciente primero.
+
+    El desempate por `id` en el ORDER BY no es decorativo: varios clips pueden
+    compartir el mismo segundo de grabacion, y sin un criterio estable una misma
+    fila podria aparecer en dos paginas distintas (o en ninguna)."""
+    where, args = _filtros(hidrofono, desde, hasta)
+    sql = (
+        "SELECT ruta, archivo, hidrofono, hora_grabacion, hora_procesado, "
+        "       conf_eating, conf_aireacion, clasificacion, estado, detalle_error "
+        f"FROM detecciones WHERE 1=1 {where} "
+        "ORDER BY hora_grabacion DESC, id DESC "
+        "LIMIT %s OFFSET %s"
+    )
+    args = args + [int(limite or DASHBOARD_MAX_FILAS), max(0, int(offset))]
+
+    with conexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, args)
+            return cur.fetchall()
+
+
+def listar_para_grafico(hidrofono=None, desde=None, hasta=None, limite=5000):
+    """Todos los clips de un dia, en orden ascendente, con las columnas minimas
+    que necesita el grafico de linea de tiempo.
+
+    Deliberadamente NO paginada: un grafico de la jornada tiene que ver la
+    jornada entera, no la pagina que la tabla este mostrando. El volumen esta
+    acotado por el propio dominio -- clips de 30s dan como maximo ~2880 por
+    hidrofono y por dia -- pero se deja un `limite` como red de seguridad por si
+    alguna vez entran clips mas cortos o duplicados.
+
+    Se piden solo las columnas que el grafico dibuja: traer `ruta` y
+    `detalle_error` para miles de filas seria mover kilobytes de texto que nadie
+    va a leer."""
+    where, args = _filtros(hidrofono, desde, hasta)
+    sql = (
+        "SELECT archivo, hora_grabacion, conf_eating, conf_aireacion, "
+        "       clasificacion, estado "
+        f"FROM detecciones WHERE 1=1 {where} "
+        "ORDER BY hora_grabacion ASC, id ASC "
+        "LIMIT %s"
+    )
+    with conexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, args + [int(limite)])
+            return cur.fetchall()
+
+
+def resumen(hidrofono=None, desde=None, hasta=None):
+    """Conteos por clasificacion (cuantos eating, cuantos repose, etc.).
+
+    Hoy no la llama nadie: el dashboard mostraba estas cifras en tarjetas sobre
+    la tabla y se quitaron. Se deja porque es la consulta natural para cualquier
+    reporte o resumen que se quiera agregar despues, y cuenta sobre todo el
+    filtro (no sobre una pagina)."""
+    where, args = _filtros(hidrofono, desde, hasta)
+    sql = ("SELECT clasificacion, COUNT(*) AS n FROM detecciones "
+           f"WHERE estado = 'ok' {where} GROUP BY clasificacion")
+    with conexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, args)
+            return {r["clasificacion"]: r["n"] for r in cur.fetchall()}
+
+
+def fechas_disponibles(limite=90):
+    """Dias que tienen al menos una deteccion, para poblar el selector de fecha."""
+    with conexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT DATE(hora_grabacion) AS dia, COUNT(*) AS n "
+                "FROM detecciones GROUP BY dia ORDER BY dia DESC LIMIT %s",
+                (int(limite),),
+            )
+            return cur.fetchall()
