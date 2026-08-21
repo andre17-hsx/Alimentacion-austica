@@ -138,7 +138,9 @@ LOG_PATH = _env("LOG_PATH", os.path.join(_HERE, "logs", "watcher.log"))
 
 # --- Dashboard ---
 DASHBOARD_HOST = _env("DASHBOARD_HOST", "0.0.0.0")
-DASHBOARD_PORT = _env_int("DASHBOARD_PORT", 5000)
+# 8050 y no 5000: el 5000 lo ocupan a menudo otros servicios (en Windows
+# varios instaladores lo reservan, y en macOS lo usa AirPlay).
+DASHBOARD_PORT = _env_int("DASHBOARD_PORT", 8050)
 # Cada cuanto la pagina vuelve a pedir datos al backend (segundos).
 DASHBOARD_REFRESH_S = _env_int("DASHBOARD_REFRESH_S", 20)
 # Cuantas filas por pagina al abrir el dashboard.

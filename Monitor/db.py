@@ -147,7 +147,7 @@ def listar_detecciones(hidrofono=None, desde=None, hasta=None, limite=None, offs
     fila podria aparecer en dos paginas distintas (o en ninguna)."""
     where, args = _filtros(hidrofono, desde, hasta)
     sql = (
-        "SELECT ruta, archivo, hidrofono, hora_grabacion, hora_procesado, "
+        "SELECT id, ruta, archivo, hidrofono, hora_grabacion, hora_procesado, "
         "       conf_eating, conf_aireacion, clasificacion, estado, detalle_error "
         f"FROM detecciones WHERE 1=1 {where} "
         "ORDER BY hora_grabacion DESC, id DESC "
@@ -159,6 +159,20 @@ def listar_detecciones(hidrofono=None, desde=None, hasta=None, limite=None, offs
         with conn.cursor() as cur:
             cur.execute(sql, args)
             return cur.fetchall()
+
+
+def ruta_por_id(fila_id):
+    """Ruta del wav de una deteccion, o None si ese id no existe.
+
+    Es la pieza que hace segura la reproduccion de audio: el navegador NUNCA
+    manda una ruta, manda un id de fila. Asi no puede pedir un archivo
+    arbitrario del servidor por mucho que manipule la URL -- solo puede nombrar
+    filas que el propio sistema escribio."""
+    with conexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT ruta FROM detecciones WHERE id = %s", (int(fila_id),))
+            fila = cur.fetchone()
+            return fila["ruta"] if fila else None
 
 
 def listar_para_grafico(hidrofono=None, desde=None, hasta=None, limite=5000):

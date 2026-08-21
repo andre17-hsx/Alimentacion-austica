@@ -9,15 +9,16 @@ vive unicamente en watcher.py. Es a proposito: el servidor ya anda con la RAM
 justa (ver la nota de BATCH_SIZE en ../Modelo/config.py) y no tiene sentido
 tener una segunda copia del modelo cargada solo para pintar una tabla.
 """
+import os
 from datetime import date, datetime, timedelta
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, render_template, request, send_file
 
 import db
 from monitor_config import (
     DASHBOARD_HOST, DASHBOARD_PORT, DASHBOARD_REFRESH_S, DASHBOARD_MAX_FILAS,
     DASHBOARD_POR_PAGINA, DASHBOARD_OPCIONES_PAGINA, HIDROFONOS,
-    CLIP_DURACION_S, UMBRAL_EATING,
+    CLIP_DURACION_S, UMBRAL_EATING, AUDIO_ROOTS, AUDIO_EXTENSIONS,
 )
 
 app = Flask(__name__)
@@ -107,6 +108,11 @@ def api_detecciones():
         "desde_fila": (pagina - 1) * por_pagina + 1 if total else 0,
         "hasta_fila": min(pagina * por_pagina, total),
         "filas": [{
+            "id": f["id"],
+            # La ruta viaja solo para poder copiarla al portapapeles. NO se
+            # acepta de vuelta: para servir el audio se usa el id (ver
+            # /api/audio), asi el navegador nunca puede nombrar un archivo.
+            "ruta": f["ruta"],
             "archivo": f["archivo"],
             "hora": f["hora_grabacion"].strftime("%H:%M:%S"),
             "fecha": f["hora_grabacion"].strftime("%Y-%m-%d"),
@@ -159,6 +165,62 @@ def api_grafico():
     })
 
 
+def _ruta_permitida(ruta):
+    """True si `ruta` es un audio que este servidor tiene permiso de servir.
+
+    Tres comprobaciones, y las tres importan:
+
+      1. realpath() antes de comparar, para que un "..\\..\\" o un enlace
+         simbolico no puedan escaparse de la carpeta de audios.
+      2. La ruta real tiene que estar DENTRO de alguna raiz configurada. Se
+         compara con el separador al final para que "C:\\AudiosOtros" no cuele
+         como si estuviera dentro de "C:\\Audios".
+      3. Extension de audio conocida. Aunque la BD solo guarda .wav, esto
+         impide servir cualquier otra cosa si algun dia entrara una fila rara.
+    """
+    real = os.path.realpath(ruta)
+    if not real.lower().endswith(AUDIO_EXTENSIONS):
+        return False
+    for _hid, raiz in AUDIO_ROOTS:
+        base = os.path.realpath(raiz)
+        if os.path.commonpath([real, base]) == base:
+            return True
+    return False
+
+
+@app.route("/api/audio")
+def api_audio():
+    """Sirve el wav de una deteccion, para poder oirlo desde el dashboard.
+
+    El parametro es el ID DE LA FILA, nunca una ruta: el navegador no puede
+    nombrar un archivo del servidor, solo una fila que el propio sistema
+    escribio. Es lo que convierte esto en algo seguro en vez de en un lector
+    universal de ficheros.
+
+    conditional=True habilita las peticiones por rango, que es lo que permite
+    mover la cabecera del reproductor sin descargar el clip entero."""
+    try:
+        fila_id = int(request.args.get("id", ""))
+    except ValueError:
+        return jsonify({"error": "id invalido"}), 400
+
+    try:
+        ruta = db.ruta_por_id(fila_id)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 503
+
+    if not ruta:
+        return jsonify({"error": "esa deteccion no existe"}), 404
+    if not _ruta_permitida(ruta):
+        # Puede pasar legitimamente si se cambio AUDIO_ROOT despues de haber
+        # registrado filas con la ruta antigua.
+        return jsonify({"error": "el archivo esta fuera de las carpetas permitidas"}), 403
+    if not os.path.isfile(ruta):
+        return jsonify({"error": "el archivo ya no esta en el disco"}), 404
+
+    return send_file(ruta, mimetype="audio/wav", conditional=True)
+
+
 @app.route("/api/fechas")
 def api_fechas():
     """Dias con detecciones, para el selector de fecha."""
@@ -169,6 +231,24 @@ def api_fechas():
     return jsonify([{"dia": f["dia"].isoformat(), "n": f["n"]} for f in filas])
 
 
+def _comprobar_puerto_libre():
+    """Falla con un mensaje util si el puerto ya esta ocupado.
+
+    Sin esto, Flask suelta un OSError de socket ("Only one usage of each socket
+    address...") que no dice ni que puerto es ni como cambiarlo. Se comprueba
+    antes de arrancar para no dejar a medias la conexion a MySQL."""
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind(("127.0.0.1", DASHBOARD_PORT))
+        except OSError:
+            raise SystemExit(
+                f"El puerto {DASHBOARD_PORT} ya esta ocupado por otro programa.\n"
+                f"Elige otro en Monitor/.env:\n"
+                f"    DASHBOARD_PORT=8060\n"
+                f"Para ver quien lo tiene: netstat -ano | findstr :{DASHBOARD_PORT}")
+
+
 def main():
     try:
         n = db.verificar_conexion()
@@ -177,6 +257,7 @@ def main():
         raise SystemExit(f"No se pudo conectar a MySQL: {e}\n"
                          f"Revisa Monitor/.env y que hayas corrido schema.sql")
 
+    _comprobar_puerto_libre()
     print(f"Dashboard en http://localhost:{DASHBOARD_PORT}")
     app.run(host=DASHBOARD_HOST, port=DASHBOARD_PORT, debug=False)
 

@@ -81,12 +81,21 @@
             <th class="col-num">Confianza eating</th>
             <th class="col-num">Confianza aireacion</th>
             <th class="col-clase">Clasificacion</th>
+            <th class="col-audio">Audio</th>
           </tr>
         </thead>
         <tbody id="tbody">
-          <tr class="vacio"><td colspan="5">Cargando...</td></tr>
+          <tr class="vacio"><td colspan="6">Cargando...</td></tr>
         </tbody>
       </table>
+    </div>
+
+    <!-- Un unico reproductor para toda la tabla: dos audios sonando a la vez
+         no tiene sentido, y asi no hay un <audio> por fila cargando datos. -->
+    <div class="reproductor" id="reproductor" hidden>
+      <span class="rep-archivo" id="rep-archivo"></span>
+      <audio id="audio" controls preload="none"></audio>
+      <button type="button" id="rep-cerrar" title="Cerrar reproductor">&times;</button>
     </div>
 
     <nav class="paginacion">
@@ -127,6 +136,10 @@
       tip: document.getElementById('tip'),
       graficoRango: document.getElementById('grafico-rango'),
       graficoForma: document.getElementById('grafico-forma'),
+      audio: document.getElementById('audio'),
+      reproductor: document.getElementById('reproductor'),
+      repArchivo: document.getElementById('rep-archivo'),
+      repCerrar: document.getElementById('rep-cerrar'),
       conexion: document.getElementById('estado-conexion'),
       rango: document.getElementById('rango'),
       indicador: document.getElementById('indicador'),
@@ -573,12 +586,91 @@
       seleccionar(clipMasCercano(px).archivo, 'grafico');
     });
 
-    // Clic en la tabla: delegado en el tbody, porque las filas se recrean en
-    // cada refresco y un listener por fila se perderia.
+    /* Clic en la tabla: delegado en el tbody, porque las filas se recrean en
+       cada refresco y un listener por fila se perderia. Los botones de accion
+       se atienden ANTES y cortan la propagacion: pulsar "escuchar" no debe
+       ademas seleccionar la fila y mover el grafico. */
     el.tbody.addEventListener('click', (ev) => {
+      const boton = ev.target.closest('button.acc');
+      if (boton) {
+        ev.stopPropagation();
+        if (boton.classList.contains('acc-play')) reproducir(boton);
+        else copiarRuta(boton);
+        return;
+      }
       const fila = ev.target.closest('tr[data-archivo]');
       if (fila) seleccionar(fila.dataset.archivo, 'tabla');
     });
+
+    /* --- reproducir --- */
+
+    function reproducir(boton) {
+      const fila = boton.closest('tr');
+      const nombre = fila.querySelector('.col-archivo');
+      el.repArchivo.textContent = nombre ? nombre.title || nombre.textContent : '';
+      el.reproductor.hidden = false;
+      // Se pide por id, nunca por ruta: el servidor resuelve el archivo desde
+      // la BD (ver /api/audio). El navegador no sabe donde vive el wav.
+      el.audio.src = '/api/audio?id=' + encodeURIComponent(boton.dataset.id);
+      el.audio.play().catch(() => {
+        el.repArchivo.textContent = 'no se pudo reproducir este audio';
+      });
+    }
+
+    el.audio.addEventListener('error', () => {
+      el.repArchivo.textContent = 'no se pudo cargar el audio (revisa que el archivo siga en disco)';
+    });
+    el.repCerrar.addEventListener('click', () => {
+      el.audio.pause();
+      el.audio.removeAttribute('src');
+      el.audio.load();          // corta la descarga en curso
+      el.reproductor.hidden = true;
+    });
+
+    /* --- copiar la ruta --- */
+
+    async function copiarRuta(boton) {
+      const ruta = boton.dataset.ruta;
+      let ok = false;
+      try {
+        // La API moderna solo existe en contextos seguros: https o localhost.
+        // Abriendo el dashboard por IP (http://192.168.x.x) NO esta disponible,
+        // que es justo el caso de mirarlo desde otro equipo de la red.
+        await navigator.clipboard.writeText(ruta);
+        ok = true;
+      } catch (e) {
+        ok = copiarConFallback(ruta);
+      }
+      avisarCopiado(boton, ok, ruta);
+    }
+
+    // Respaldo para http:// por IP. execCommand esta obsoleto, pero es el
+    // unico camino que funciona ahi y el coste de mantenerlo es cero.
+    function copiarConFallback(texto) {
+      const ta = document.createElement('textarea');
+      ta.value = texto;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      ta.remove();
+      return ok;
+    }
+
+    function avisarCopiado(boton, ok, ruta) {
+      // Sin confirmacion visible, copiar al portapapeles no da ninguna senal
+      // de haber ocurrido y el usuario lo pulsa tres veces.
+      boton.classList.add(ok ? 'acc-ok' : 'acc-fallo');
+      boton.title = ok ? 'Ruta copiada' : 'No se pudo copiar; la ruta es: ' + ruta;
+      setTimeout(() => {
+        boton.classList.remove('acc-ok', 'acc-fallo');
+        boton.title = 'Copiar la ruta del archivo';
+      }, 1400);
+      if (!ok) window.prompt('Copia la ruta manualmente:', ruta);
+    }
 
     // Redibujar al cambiar el ancho: el SVG se calcula en pixeles reales, no
     // se escala con viewBox, para que las franjas no salgan deformadas.
@@ -587,6 +679,15 @@
       clearTimeout(temporizador);
       temporizador = setTimeout(dibujarGrafico, 120);
     }).observe(el.lienzo);
+
+    /* Dos acciones por fila. data-ruta lleva la ruta solo para copiarla; para
+       reproducir se manda data-id, porque el servidor no acepta rutas. */
+    function accionesHTML(f) {
+      return `<button type="button" class="acc acc-play" data-id="${f.id}"
+                      title="Escuchar este clip">&#9654;</button>` +
+             `<button type="button" class="acc acc-copiar" data-ruta="${f.ruta}"
+                      title="Copiar la ruta del archivo">&#128203;</button>`;
+    }
 
     function filaHTML(f) {
       // data-archivo es el enlace entre la tabla y el grafico: el nombre de
@@ -597,6 +698,7 @@
           <td class="col-hora">${f.hora}</td>
           <td class="col-archivo" title="${f.archivo}">${f.archivo}</td>
           <td colspan="3" class="err">no se pudo leer el audio${f.detalle_error ? ': ' + f.detalle_error : ''}</td>
+          <td class="col-audio">${accionesHTML(f)}</td>
         </tr>`;
       }
       return `<tr class="${sel.trim()}" data-archivo="${f.archivo}">
@@ -605,6 +707,7 @@
         <td class="col-num">${f.conf_eating.toFixed(1)} %</td>
         <td class="col-num">${f.conf_aireacion.toFixed(1)} %</td>
         <td class="col-clase"><span class="badge b-${f.clasificacion}">${f.clasificacion}</span></td>
+        <td class="col-audio">${accionesHTML(f)}</td>
       </tr>`;
     }
 
@@ -643,7 +746,7 @@
       estado.totalTabla = d.total;
       el.tbody.innerHTML = d.filas.length
         ? d.filas.map(filaHTML).join('')
-        : '<tr class="vacio"><td colspan="5">Sin detecciones para este filtro.</td></tr>';
+        : '<tr class="vacio"><td colspan="6">Sin detecciones para este filtro.</td></tr>';
       pintarPaginacion(d);
     }
 

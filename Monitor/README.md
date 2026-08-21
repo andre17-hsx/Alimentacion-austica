@@ -79,7 +79,7 @@ git** (ya está en `.gitignore`).
 | `MYSQL_*` | conexión a la base |
 | `UMBRAL_EATING` / `UMBRAL_AIREADOR` | umbrales de la columna `Clasificación` |
 | `INTERVALO_POLLING_S` | cada cuánto revisa la carpeta el watcher (default 15 s) |
-| `DASHBOARD_PORT` | puerto del dashboard (default 5000) |
+| `DASHBOARD_PORT` | puerto del dashboard (default 8050) |
 | `DASHBOARD_POR_PAGINA` | filas por página al abrir (default 50) |
 | `DASHBOARD_MAX_FILAS` | tope duro de filas por petición (default 500) |
 
@@ -133,7 +133,7 @@ Arrancar el dashboard:
 python app.py
 ```
 
-Y abrir `http://localhost:5000`.
+Y abrir `http://localhost:8050`.
 
 ---
 

@@ -187,9 +187,14 @@ main {
    (que no tiene ancho propio, se queda con el sobrante) colapsa a cero y
    desaparece. Con min-width, la tabla scrollea horizontalmente dentro de
    .tabla-wrap en vez de perder una columna. */
+/* El valor sale de sumar las columnas de ancho fijo y dejarle a Archivo un
+   minimo decente: 96 (hora) + 165 + 165 (confianzas) + 172 (clase) + 86
+   (audio) = 684, mas 216 para el nombre = 900. Si se agrega o se quita una
+   columna hay que recalcularlo: Archivo es la unica sin ancho propio, se queda
+   con las sobras, y si no sobra nada se encoge hasta desaparecer. */
 table {
   width: 100%;
-  min-width: 720px;
+  min-width: 900px;
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -538,3 +543,63 @@ tbody tr.seleccionada:hover {
   box-shadow: inset 3px 0 0 var(--texto);
 }
 tbody tr.seleccionada td { font-weight: 650; }
+
+/* --- acciones por fila (escuchar / copiar ruta) --- */
+
+.col-audio { width: 86px; white-space: nowrap; text-align: right; }
+th.col-audio { text-align: right; }
+
+.acc {
+  background: var(--panel);
+  border: 1px solid var(--borde-fuerte);
+  border-radius: 6px;
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--texto-medio);
+  cursor: pointer;
+  vertical-align: middle;
+}
+.acc + .acc { margin-left: 4px; }
+.acc:hover {
+  background: var(--c-aireacion-suave);
+  border-color: var(--c-aireacion);
+  color: var(--c-aireacion);
+}
+/* Confirmacion de la copia: sin ella el usuario no sabe si funciono y vuelve
+   a pulsar. Verde si se copio, ambar si hubo que caer al metodo manual. */
+.acc-ok    { background: var(--c-eating-suave); border-color: var(--c-eating); color: var(--c-eating-texto); }
+.acc-fallo { background: #fff6e6; border-color: var(--aviso); color: var(--aviso); }
+
+/* --- reproductor --- */
+
+.reproductor {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 14px;
+  border-top: 1px solid var(--borde);
+  background: var(--panel-alt);
+}
+.rep-archivo {
+  font-size: 12px;
+  color: var(--texto-medio);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.reproductor audio { height: 32px; flex: 0 0 auto; }
+#rep-cerrar {
+  background: transparent;
+  border: 0;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--texto-tenue);
+  cursor: pointer;
+  padding: 0 4px;
+}
+#rep-cerrar:hover { color: var(--texto); }
