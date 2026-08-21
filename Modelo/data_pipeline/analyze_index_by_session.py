@@ -23,7 +23,6 @@ Uso (desde la raiz del repo):
     python data_pipeline/analyze_index_by_session.py --class ultramix_repose_aireation --threshold -2.55
 """
 import os
-import re
 import sys
 import argparse
 from collections import defaultdict
@@ -33,16 +32,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 import numpy as np
 
 from config import ROOT_DIR, CLASS_REPOSE
-from audio_io import list_class_wavs, try_load_wav, hydrophone_id_from_path
+from audio_io import (
+    list_class_wavs, try_load_wav, hydrophone_id_from_path, session_key_from_path,
+)
 from feeding_intensity import intensity_from_array
-
-DATE_RE = re.compile(r"(\d{2}_\d{2}_\d{4})")
-
-
-def session_key_from_path(path):
-    """Misma convencion que split_dataset.py: la sesion es la fecha del nombre."""
-    m = DATE_RE.search(os.path.basename(path))
-    return m.group(1) if m else "unknown_date"
 
 
 def main():

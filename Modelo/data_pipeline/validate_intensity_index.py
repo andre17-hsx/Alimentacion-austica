@@ -32,8 +32,19 @@ from config import (
     ROOT_DIR, CLASS_EATING, CLASS_REPOSE, CLASS_REPOSE_AIREATION,
     CLASS_EATING_AIREATION_REAL, INTENSITY_ACTIVE_DB,
 )
-from audio_io import list_class_wavs, try_load_wav
+from audio_io import list_class_wavs, try_load_wav, session_key_from_path
 from feeding_intensity import intensity_from_array
+
+
+def filtrar_sesiones(paths, excluir):
+    """Quita los clips de las sesiones indicadas. Permite probar hipotesis sobre
+    datos sospechosos SIN mover ni borrar archivos: si al excluir una sesion los
+    numeros mejoran mucho, esa sesion estaba contaminando la calibracion."""
+    if not excluir:
+        return paths, 0
+    excluir = {s.strip() for s in excluir.split(",") if s.strip()}
+    quedan = [p for p in paths if session_key_from_path(p) not in excluir]
+    return quedan, len(paths) - len(quedan)
 
 # (carpeta, etiqueta, aireador_on, hay_eating)
 CLASES = [
@@ -44,9 +55,12 @@ CLASES = [
 ]
 
 
-def medir_clase(folder, etiqueta, limit=None):
+def medir_clase(folder, etiqueta, limit=None, excluir_sesiones=None):
     """Devuelve lista de dicts con las metricas de cada clip legible de la clase."""
     paths = list_class_wavs(ROOT_DIR, folder)
+    paths, n_excl = filtrar_sesiones(paths, excluir_sesiones)
+    if n_excl:
+        print(f"  [{etiqueta}] {n_excl} clip(s) excluido(s) por sesion")
     if limit:
         paths = paths[:limit]
     total = len(paths)
@@ -151,15 +165,21 @@ def main():
                      help="metrica a calibrar. Default ratio_db: es la unica que funciona en "
                           "ambos regimenes segun sweep_intensity_features.py (AUC 0.869 OFF / "
                           "0.985 ON), y es invariante a la ganancia del hidrofono")
+    ap.add_argument("--exclude-sessions", default=None,
+                     help="fechas separadas por coma a excluir, ej. 05_06_2026,06_06_2026. "
+                          "Sirve para probar si una sesion sospechosa esta contaminando la "
+                          "calibracion, SIN mover ni borrar archivos")
     args = ap.parse_args()
 
     print(f"ROOT_DIR = {ROOT_DIR}")
     print(f"Metrica calibrada: {args.metric}")
     print(f"(pct_active usa piso + {INTENSITY_ACTIVE_DB:.0f} dB)\n")
 
+    if args.exclude_sessions:
+        print(f"Sesiones excluidas: {args.exclude_sessions}\n")
     filas = []
     for folder, etiqueta, _aire, _eat in CLASES:
-        filas += medir_clase(folder, etiqueta, args.limit)
+        filas += medir_clase(folder, etiqueta, args.limit, args.exclude_sessions)
 
     if not filas:
         raise SystemExit("No se pudo medir ningun clip. Revisa ROOT_DIR y los nombres de clase en config.py")

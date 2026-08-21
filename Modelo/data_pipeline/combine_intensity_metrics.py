@@ -38,13 +38,16 @@ import numpy as np
 from config import ROOT_DIR
 from audio_io import list_class_wavs, try_load_wav
 from feeding_intensity import intensity_from_array
-from validate_intensity_index import auc, mejor_umbral, CLASES
+from validate_intensity_index import auc, mejor_umbral, CLASES, filtrar_sesiones
 
 N_GRID = 60  # candidatos de umbral por metrica (percentiles equiespaciados)
 
 
-def medir(folder, etiqueta, limit):
+def medir(folder, etiqueta, limit, excluir_sesiones=None):
     paths = list_class_wavs(ROOT_DIR, folder)
+    paths, n_excl = filtrar_sesiones(paths, excluir_sesiones)
+    if n_excl:
+        print(f"  [{etiqueta}] {n_excl} clip(s) excluido(s) por sesion")
     if limit:
         paths = paths[:limit]
     total = len(paths)
@@ -157,12 +160,19 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=None, help="maximo de clips por clase")
     ap.add_argument("--out-csv", default=None, help="guarda las metricas por clip")
+    ap.add_argument("--exclude-sessions", default=None,
+                     help="fechas separadas por coma a excluir, ej. 05_06_2026,06_06_2026. "
+                          "Para probar si una sesion sospechosa contamina la calibracion, "
+                          "SIN mover ni borrar archivos")
     args = ap.parse_args()
 
-    print(f"ROOT_DIR = {ROOT_DIR}\n")
+    print(f"ROOT_DIR = {ROOT_DIR}")
+    if args.exclude_sessions:
+        print(f"Sesiones excluidas: {args.exclude_sessions}")
+    print()
     filas = []
     for folder, etiqueta, _a, _e in CLASES:
-        filas += medir(folder, etiqueta, args.limit)
+        filas += medir(folder, etiqueta, args.limit, args.exclude_sessions)
     if not filas:
         raise SystemExit("No se midio ningun clip. Revisa ROOT_DIR y los nombres de clase.")
 

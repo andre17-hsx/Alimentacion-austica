@@ -76,6 +76,27 @@ def save_wav(path, data, sr, sampwidth=2):
         w.writeframes(pcm.tobytes())
 
 
+_DATE_RE = re.compile(r"(\d{2}_\d{2}_\d{4})")
+
+
+def session_key_from_path(path):
+    """Clave de sesion = fecha (dia) extraida del nombre del archivo. Clips del
+    mismo dia se tratan como una sola sesion. Misma convencion que usa
+    split_dataset.py para armar los splits sin fuga de datos."""
+    m = _DATE_RE.search(os.path.basename(path))
+    return m.group(1) if m else "unknown_date"
+
+
+def is_baby_shrimp(path):
+    """True si el clip esta bajo una subcarpeta de camaron pequeno.
+
+    El tamano del camaron cambia el sonido de la masticacion (mas pequeno =
+    mas bajo en volumen), asi que conviene poder separar los dos casos al
+    calibrar umbrales. La convencion es una subcarpeta 'baby_shrimp' dentro
+    de la clase, que ya existe en ultramix_eating."""
+    return "baby_shrimp" in path.replace("\\", "/").lower()
+
+
 def hydrophone_id_from_path(path):
     """Extrae el id de hidrofono segun la convencion configurada en config.py."""
     if HYDROPHONE_FROM_SUBFOLDER:
