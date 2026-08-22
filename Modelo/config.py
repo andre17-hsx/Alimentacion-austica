@@ -90,6 +90,36 @@ INTENSITY_THRESHOLDS = {
     False: {"ratio_db": -2.34, "pct_active": 4.39},   # aireador OFF
 }
 
+# --- Escala de intensidad 0-100% para el lazo de control ---
+#
+# SOLO ratio_db sirve como medida de intensidad. Medido sobre una tanda real
+# completa (30/07/2026, hidrofono 44, aireacion ON, 19 clips de 09:03 a 09:12,
+# desde eating al 100% hasta reposo):
+#
+#     senal        Spearman vs tiempo   recorrido   pico
+#     ratio_db          -0.961           11.07 dB   clip 1  (el inicio, correcto)
+#     pct_active        -0.475            7.91 %    clip 10 (a mitad del descenso)
+#
+# pct_active NO ES MONOTONA: sube durante la primera mitad de la tanda y recien
+# despues baja. La causa es que a masticacion muy densa los propios clicks suben
+# el piso de ruido (percentil 25), asi que menos ventanas superan piso+10dB; al
+# ralear la actividad, cada click destaca mas y la metrica sube. Resultado: el
+# mismo valor aparece en momentos opuestos del ciclo (clip 4 = 4.24% y clip 13 =
+# 4.32%; clip 6 = 5.29% y clip 12 = 5.39%), o sea que es AMBIGUA como intensidad.
+# Se conserva solo como compuerta binaria en INTENSITY_THRESHOLDS, donde su
+# magnitud no se interpreta; nunca como medida de cuanto se esta comiendo.
+#
+# Anclas: ratio_db del primer clip de la tanda (eating pleno, que el usuario
+# confirmo como 100%) y del ultimo (que ya considera reposo).
+#
+# OJO: calibrado con UNA sola tanda y solo en regimen ON. Hace falta al menos
+# otra tanda para confirmar que las anclas son estables, y una tanda SIN
+# aireacion para poder llenar el regimen OFF.
+INTENSITY_SCALE_ANCHORS = {
+    True:  {"ratio_db_100": 1.38, "ratio_db_0": -6.20},   # aireador ON
+    False: None,                                           # aireador OFF: sin medir todavia
+}
+
 # --- Augmentation (Etapa C: mezcla aditiva Eating + ruido de aireador) ---
 # Rango de elevacion de energia (dB) en AIREADOR_BAND_HZ que el ruido mezclado debe aportar
 # sobre el piso del propio clip de Eating. Calibrado a partir de lo medido entre

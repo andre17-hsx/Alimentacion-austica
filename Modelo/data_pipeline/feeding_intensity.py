@@ -81,7 +81,7 @@ from scipy import signal
 
 from config import (
     CLICK_BAND_HZ, REFERENCE_BAND_HZ, INTENSITY_WIN_S, INTENSITY_FLOOR_PERCENTILE,
-    INTENSITY_ACTIVE_DB, INTENSITY_THRESHOLDS,
+    INTENSITY_ACTIVE_DB, INTENSITY_THRESHOLDS, INTENSITY_SCALE_ANCHORS,
 )
 from audio_io import load_wav
 
@@ -146,6 +146,37 @@ def feeding_intensity(path):
     llamador si prefieres saltarlo en vez de fallar)."""
     x, sr = load_wav(path)
     return intensity_from_array(x, sr)
+
+
+def intensidad_pct(metricas, aireador_on):
+    """Intensidad de masticacion en escala 0-100%, para el lazo de control.
+
+    Usa SOLO ratio_db: es la unica senal que resulto monotona a lo largo de una
+    tanda real (Spearman -0.961 contra el tiempo, recorrido 11 dB). pct_active
+    NO se usa aqui porque sube durante la primera mitad del descenso y baja
+    despues -- el mismo valor aparece en momentos opuestos del ciclo, asi que
+    como intensidad es ambigua.
+
+    100% = ratio_db del eating pleno; 0% = ratio_db del reposo. Se satura fuera
+    de ese rango, asi que un clip mas intenso que el ancla no da >100%.
+
+    Lanza ValueError si el regimen pedido no tiene anclas calibradas, en vez de
+    caer en unas anclas equivocadas sin avisar: un lazo de alimentacion operando
+    con la escala mal anclada sobrealimenta."""
+    anclas = INTENSITY_SCALE_ANCHORS.get(bool(aireador_on))
+    if anclas is None:
+        raise ValueError(
+            f"No hay anclas de intensidad calibradas para aireador "
+            f"{'ON' if aireador_on else 'OFF'}. Hace falta trazar una tanda completa "
+            "en ese regimen con trace_feeding_session.py y anotar los ratio_db del "
+            "primer clip (eating pleno) y del ultimo (reposo) en "
+            "config.INTENSITY_SCALE_ANCHORS."
+        )
+    v100, v0 = anclas["ratio_db_100"], anclas["ratio_db_0"]
+    if v100 <= v0:
+        raise ValueError(f"Anclas invalidas: ratio_db_100 ({v100}) debe ser mayor que ratio_db_0 ({v0})")
+    frac = (metricas["ratio_db"] - v0) / (v100 - v0)
+    return 100.0 * min(1.0, max(0.0, frac))
 
 
 def hay_eating(metricas, aireador_on):
