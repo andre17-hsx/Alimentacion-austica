@@ -38,7 +38,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 import numpy as np
 from scipy import signal
 
-from config import ROOT_DIR, CLICK_BAND_HZ, AIREADOR_BAND_HZ
+from config import ROOT_DIR, CLICK_BAND_HZ, REFERENCE_BAND_HZ
 from audio_io import list_class_wavs, try_load_wav
 from validate_intensity_index import auc, mejor_umbral, CLASES, filtrar_sesiones
 
@@ -57,7 +57,7 @@ DENOMINADORES = [
     (500, 1500), (700, 1500), (700, 2000), (700, 3000), (1000, 3000), (500, 3000),
 ]
 
-BASE = (CLICK_BAND_HZ, (AIREADOR_BAND_HZ[0], CLICK_BAND_HZ[0]))  # la configuracion actual
+BASE = (CLICK_BAND_HZ, REFERENCE_BAND_HZ)  # la configuracion actual
 
 
 def binned_psd(x, sr):

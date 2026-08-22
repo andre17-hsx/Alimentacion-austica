@@ -43,7 +43,18 @@ AIREADOR_HOP_S = 0.5
 # Mide CUANTA actividad de masticacion hay, a diferencia del clasificador que solo
 # responde SI/NO (su sigmoide esta saturada por haber entrenado con etiquetas duras
 # 0/1, asi que no sirve como medida de intensidad).
-CLICK_BAND_HZ = (3000, 10000)   # banda donde el click de masticacion domina sobre el aireador
+# Banda de clicks y banda de referencia del indice ratio_db.
+# Elegidas con sweep_click_bands.py sobre ~300 clips por clase (datos ya limpios
+# de las sesiones de junio mal etiquetadas), comparando 13x6 combinaciones:
+#     5-12k / 1-3k  ->  AUC 0.956 (ON)  /  ~0.905 (OFF)
+#     3-10k / 0.7-3k ->  AUC 0.926 (ON)  /   0.908 (OFF)   <- configuracion anterior
+# Gana +0.030 de AUC en regimen ON, que es el caso critico (es donde ocurrio la
+# sobrealimentacion), a cambio de una perdida despreciable en OFF.
+# La banda de referencia es EXPLICITA y no derivada de CLICK_BAND_HZ: al subir el
+# piso de la banda de clicks a 5kHz, derivarla daria (700,5000), que no es lo que
+# se probo ni lo que separa bien.
+CLICK_BAND_HZ = (5000, 12000)
+REFERENCE_BAND_HZ = (1000, 3000)
 INTENSITY_WIN_S = 0.005          # ventana de envolvente (5ms): un click dura pocos ms
 INTENSITY_FLOOR_PERCENTILE = 25  # piso de ruido = percentil bajo de la envolvente. Robusto:
                                   # aguanta clips densos en clicks sin que los propios clicks

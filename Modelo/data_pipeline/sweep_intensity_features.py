@@ -46,7 +46,7 @@ from scipy.stats import kurtosis as scipy_kurtosis
 from config import (
     ROOT_DIR, CLASS_EATING, CLASS_REPOSE, CLASS_REPOSE_AIREATION,
     CLASS_EATING_AIREATION_REAL, CLICK_BAND_HZ, INTENSITY_WIN_S,
-    INTENSITY_FLOOR_PERCENTILE, AIREADOR_BAND_HZ,
+    INTENSITY_FLOOR_PERCENTILE, REFERENCE_BAND_HZ,
 )
 from audio_io import list_class_wavs, try_load_wav
 from feeding_intensity import _bandpass
@@ -87,7 +87,7 @@ def features(x, sr):
     nperseg = min(4096, len(x))
     f, pxx = signal.welch(x, fs=sr, nperseg=nperseg, noverlap=nperseg // 2)
     click_p = float(np.sum(pxx[(f >= CLICK_BAND_HZ[0]) & (f < CLICK_BAND_HZ[1])]))
-    aire_p = float(np.sum(pxx[(f >= AIREADOR_BAND_HZ[0]) & (f < CLICK_BAND_HZ[0])]))
+    aire_p = float(np.sum(pxx[(f >= REFERENCE_BAND_HZ[0]) & (f < REFERENCE_BAND_HZ[1])]))
     out["ratio_db"] = 10 * np.log10((click_p + 1e-20) / (aire_p + 1e-20))
 
     return out

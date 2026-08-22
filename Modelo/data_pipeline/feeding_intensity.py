@@ -13,9 +13,9 @@ Este indice provee esa señal, medida directamente sobre el audio y auditable a
 mano, sin depender del modelo entrenado.
 
 METRICA PRINCIPAL: ratio_db
-  Energia en la banda de clicks (3-10kHz) contra la banda media/del aireador
-  (0.7-3kHz), en dB. Elegida empiricamente con sweep_intensity_features.py
-  sobre ~300 clips por clase, midiendo AUC por regimen:
+  Energia en CLICK_BAND_HZ (5-12kHz) contra REFERENCE_BAND_HZ (1-3kHz), en dB.
+  Elegida empiricamente con sweep_intensity_features.py (que metrica) y
+  sweep_click_bands.py (que bandas), sobre ~300 clips por clase:
 
       metrica         AUC aireador OFF   AUC aireador ON
       ratio_db             0.869              0.985
@@ -25,12 +25,14 @@ METRICA PRINCIPAL: ratio_db
   - Es invariante a ganancia (es un cociente de dos bandas), asi que no la
     afecta que el hidrofono 44 grabe 5-10dB mas fuerte que el 38.
   - Tiene un punto de corte fisicamente interpretable cerca de 0 dB: negativo
-    = domina la banda del aireador/fondo, positivo = domina la banda del click.
-    Medido: repose -4.12 / eating +4.63 (OFF), repose_aireation -4.50 /
-    eating_aireation +1.17 (ON). El signo se invierte en los dos regimenes.
-  - Ordena correctamente el caso que origino todo: los clips disputados de las
-    21:xx dan -2.0 a -2.7 dB (no eating) y los confirmados de 08:xx dan +2.7 a
-    +4.1 dB (eating), coincidiendo con el juicio del usuario.
+    = domina la banda de fondo, positivo = domina la banda del click.
+  - Ordena correctamente el caso que origino todo. Con la banda anterior
+    (3-10k / 0.7-3k) los clips disputados de 21:xx daban -2.0 a -2.7 dB y los
+    confirmados de 08:xx +2.7 a +4.1 dB: separados, pero ambos grupos caian del
+    mismo lado del umbral optimo calibrado (-2.55) y 2 de los 3 disputados se
+    clasificaban MAL. Con la banda actual (5-12k / 1-3k) la separacion pasa a
+    ser por signo -- 21:xx en -6.20 a -4.79 y 08:xx en +0.56 a +2.01 -- lo que
+    hace el umbral mucho mas robusto.
 
 METRICA SECUNDARIA: pct_active
   Densidad de ventanas de 5ms con actividad sobre el piso de ruido del clip.
@@ -78,8 +80,8 @@ import numpy as np
 from scipy import signal
 
 from config import (
-    CLICK_BAND_HZ, INTENSITY_WIN_S, INTENSITY_FLOOR_PERCENTILE, INTENSITY_ACTIVE_DB,
-    AIREADOR_BAND_HZ,
+    CLICK_BAND_HZ, REFERENCE_BAND_HZ, INTENSITY_WIN_S, INTENSITY_FLOOR_PERCENTILE,
+    INTENSITY_ACTIVE_DB,
 )
 from audio_io import load_wav
 
@@ -131,8 +133,8 @@ def intensity_from_array(x, sr):
     nperseg = min(4096, len(x))
     f, pxx = signal.welch(x, fs=sr, nperseg=nperseg, noverlap=nperseg // 2)
     click_p = float(np.sum(pxx[(f >= CLICK_BAND_HZ[0]) & (f < CLICK_BAND_HZ[1])]))
-    aire_p = float(np.sum(pxx[(f >= AIREADOR_BAND_HZ[0]) & (f < CLICK_BAND_HZ[0])]))
-    ratio_db = 10 * np.log10((click_p + 1e-20) / (aire_p + 1e-20))
+    ref_p = float(np.sum(pxx[(f >= REFERENCE_BAND_HZ[0]) & (f < REFERENCE_BAND_HZ[1])]))
+    ratio_db = 10 * np.log10((click_p + 1e-20) / (ref_p + 1e-20))
 
     return dict(pct_active=pct_active, prominence_db=prominence_db, ratio_db=ratio_db,
                 floor_db=floor_db, n_windows=n_windows)
@@ -147,32 +149,41 @@ def feeding_intensity(path):
 
 
 def _self_test():
-    """Verifica el indice contra los clips de muestra locales, cuyos valores
-    esperados se midieron durante el diseño: los clips de 21:xx (que el usuario
-    juzgo como NO eating) deben quedar en 0.3-0.8% de ventanas activas y los de
-    08:xx (eating real confirmado) en 3.0-5.6%, sin solape."""
+    """Verifica el indice contra los clips de muestra locales, con los rangos
+    medidos usando CLICK_BAND_HZ=(5000,12000) / REFERENCE_BAND_HZ=(1000,3000).
+
+    El caso de referencia son los clips del 03/08 con aireacion: los de 21:xx
+    que el usuario juzgo a oido como NO eating, y los de 08:xx que confirmo
+    como eating real. Con esta banda ratio_db los separa por SIGNO, que es la
+    propiedad que hace el umbral robusto (con la banda anterior, 3-10k, ambos
+    grupos caian del mismo lado del corte optimo y 2 de los 3 clips de 21:xx se
+    clasificaban mal).
+
+    Si cambias las bandas en config.py, estos rangos hay que volver a medirlos.
+    """
     import glob
     base = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     casos = [
         ("21:xx (NO eating segun el usuario)",
          sorted(glob.glob(os.path.join(base, "Repose_aireation", "38test_03_08_2026 21_*.wav"))),
-         (0.2, 1.0)),
+         (0.3, 1.5), (-8.0, -3.5)),
         ("08:xx (eating real confirmado)",
          sorted(glob.glob(os.path.join(base, "Eating aireation", "38test_03_08_2026 08_*.wav"))),
-         (2.5, 6.5)),
+         (4.0, 9.5), (0.0, 3.0)),
     ]
     ok = True
-    for nombre, paths, (lo, hi) in casos:
+    for nombre, paths, (p_lo, p_hi), (r_lo, r_hi) in casos:
         if not paths:
             print(f"[aviso] no encontre clips de muestra para '{nombre}', se omite")
             continue
-        print(f"\n{nombre}  (esperado pct_active en {lo}-{hi}%)")
+        print(f"\n{nombre}")
+        print(f"  esperado: pct_active en {p_lo}-{p_hi}%,  ratio_db en {r_lo} a {r_hi} dB")
         for p in paths:
             m = feeding_intensity(p)
-            dentro = lo <= m["pct_active"] <= hi
+            dentro = (p_lo <= m["pct_active"] <= p_hi) and (r_lo <= m["ratio_db"] <= r_hi)
             ok = ok and dentro
             print(f"  {'OK ' if dentro else 'MAL'} pct_active={m['pct_active']:5.2f}%  "
-                  f"ratio={m['ratio_db']:6.1f}dB  piso={m['floor_db']:6.1f}dB  "
+                  f"ratio={m['ratio_db']:6.2f}dB  piso={m['floor_db']:6.1f}dB  "
                   f"{os.path.basename(p)}")
     print("\nSelf-test:", "OK -- el indice reproduce la separacion medida" if ok else "FALLO")
     return 0 if ok else 1
