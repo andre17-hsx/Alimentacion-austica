@@ -8,7 +8,9 @@ etiquetas duras 0/1 -- todo clip en la carpeta eating, fuerte o debilisimo, tuvo
 target exactamente 1.0 -- asi que aprendio a saturar en los extremos y nunca
 recibio señal de que un eating debil deba dar un numero menor. El lazo de control
 de alimentacion, en cambio, es un detector de CAIDAS de intensidad ("si baja de
-80% durante 3 clips, volver a lanzar"), y para eso necesita una señal graduada.
+la intensidad cae lo suficiente, volver a lanzar"), y para eso necesita una
+senal graduada. El umbral concreto y la histeresis los fija el operador sobre
+la escala que produzca este modulo, no al reves.
 Este indice provee esa señal, medida directamente sobre el audio y auditable a
 mano, sin depender del modelo entrenado.
 
@@ -34,14 +36,23 @@ METRICA PRINCIPAL: ratio_db
     ser por signo -- 21:xx en -6.20 a -4.79 y 08:xx en +0.56 a +2.01 -- lo que
     hace el umbral mucho mas robusto.
 
-METRICA SECUNDARIA: pct_active
+METRICA SECUNDARIA (solo compuerta binaria): pct_active
   Densidad de ventanas de 5ms con actividad sobre el piso de ruido del clip.
-  Excelente con aireador ON (AUC 0.985) pero INUTIL con aireador OFF (0.555):
-  sin aireador el piso esta al limite del ambiente/sensor y cualquier
-  fluctuacion lo supera. Se conserva porque aporta informacion de densidad
-  temporal que ratio_db no captura, pero NO debe usarse sola en regimen OFF.
+
+  NO USARLA COMO INTENSIDAD. Medido sobre dos tandas reales completas, NO es
+  monotona: sube durante la primera mitad del descenso y recien despues baja
+  (Spearman -0.475 contra -0.961 de ratio_db, y su pico cae a mitad de la tanda
+  en vez de al inicio). La causa es que con masticacion muy densa los propios
+  clicks elevan el piso de ruido (percentil 25), asi que menos ventanas superan
+  piso+10dB; al ralear la actividad cada click destaca mas y la metrica sube.
+  Consecuencia: el mismo valor aparece en momentos opuestos del ciclo, o sea
+  que es ambigua.
+
+  Se conserva unicamente como segunda condicion en INTENSITY_THRESHOLDS, donde
+  solo importa si supera un umbral y no cuanto. Ahi si aporta: descarto los 3
+  clips disputados de 21:xx que ratio_db sola dejaba pasar.
   Se calcula asi:
-  1. Se aisla la banda de clicks (CLICK_BAND_HZ, 3-10kHz).
+  1. Se aisla la banda de clicks (CLICK_BAND_HZ).
   2. Envolvente RMS en ventanas cortas (INTENSITY_WIN_S, 5ms).
   3. Piso de ruido = percentil bajo de esa envolvente (INTENSITY_FLOOR_PERCENTILE).
   4. pct_active = % de ventanas que superan piso + INTENSITY_ACTIVE_DB.
@@ -101,11 +112,13 @@ def intensity_from_array(x, sr):
     """Calcula el indice sobre una forma de onda ya cargada.
 
     Devuelve un dict con:
+      ratio_db    -- energia CLICK_BAND_HZ vs REFERENCE_BAND_HZ, en dB.
+                     METRICA PRINCIPAL: es la unica monotona a lo largo de una
+                     tanda, asi que es la que sirve como medida de intensidad.
       pct_active  -- % de ventanas de 5ms con actividad de click sobre el piso.
-                     Metrica PRINCIPAL de intensidad.
+                     Solo compuerta binaria: su MAGNITUD no es interpretable
+                     como intensidad (ver nota sobre no-monotonicidad arriba).
       prominence_db -- cuanto superan al piso las ventanas activas (mediana).
-      ratio_db    -- energia banda de clicks vs banda del aireador, en dB.
-                     Metrica de apoyo: positiva cuando el click domina.
       floor_db    -- piso de ruido estimado, util para diagnostico.
       n_windows   -- cuantas ventanas se analizaron.
     """

@@ -109,15 +109,29 @@ INTENSITY_THRESHOLDS = {
 # Se conserva solo como compuerta binaria en INTENSITY_THRESHOLDS, donde su
 # magnitud no se interpreta; nunca como medida de cuanto se esta comiendo.
 #
-# Anclas: ratio_db del primer clip de la tanda (eating pleno, que el usuario
-# confirmo como 100%) y del ultimo (que ya considera reposo).
+# ANCLAS: 100% = masticacion plena (media de los 3 primeros clips de la tanda);
+# 0% = el punto donde EL USUARIO, escuchando, decidiria relanzar. Asi la escala
+# es directamente accionable: el lazo relanza cuando la intensidad llega a 0%,
+# y no hay que inventar un porcentaje de corte.
 #
-# OJO: calibrado con UNA sola tanda y solo en regimen ON. Hace falta al menos
-# otra tanda para confirmar que las anclas son estables, y una tanda SIN
-# aireacion para poder llenar el regimen OFF.
+# Medido sobre dos tandas reales del 30/07/2026, hidrofono 44:
+#
+#   regimen   100%    0%    separacion  ruido clip-a-clip  SNR de la decision
+#   ON        0.71  -8.26     8.97 dB        1.20 dB             7.5
+#   OFF       8.70   3.65     5.05 dB        1.21 dB             4.2
+#
+# El SNR dice cuantas veces cabe el ruido en la separacion: >5 es solido, <3
+# dispararia por azar. El regimen ON es claramente mas facil para el indice
+# (mas separacion), aunque sea el mas dificil de oido -- con aireacion la banda
+# de referencia queda anclada por el ruido del aireador, mientras que sin
+# aireacion ambas bandas bajan juntas al ralear la masticacion y el cociente se
+# mueve menos.
+#
+# Calibrado con UNA tanda por regimen. Con mas tandas conviene revisar si las
+# anclas se mantienen entre dias.
 INTENSITY_SCALE_ANCHORS = {
-    True:  {"ratio_db_100": 1.38, "ratio_db_0": -6.20},   # aireador ON
-    False: None,                                           # aireador OFF: sin medir todavia
+    True:  {"ratio_db_100": 0.71, "ratio_db_0": -8.26},   # aireador ON
+    False: {"ratio_db_100": 8.70, "ratio_db_0": 3.65},    # aireador OFF
 }
 
 # --- Augmentation (Etapa C: mezcla aditiva Eating + ruido de aireador) ---

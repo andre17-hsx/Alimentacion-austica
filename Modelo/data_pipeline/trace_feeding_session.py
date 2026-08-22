@@ -6,8 +6,10 @@ POR QUE ESTO ES LO QUE HAY QUE MEDIR:
 
 Todo lo que validamos hasta ahora (AUC, falsos positivos, deteccion) evalua la
 tarea "pico de eating vs nada". Pero el lazo de control no resuelve esa tarea:
-lanza alimento, espera ~100%, y actua cuando la intensidad BAJA de 80% durante
-3 clips seguidos. Necesita seguir un descenso, no clasificar dos extremos.
+lanza alimento, espera masticacion plena, y actua cuando la intensidad CAE lo
+suficiente. Necesita seguir un descenso, no clasificar dos extremos. El valor
+exacto del umbral y cuantos clips seguidos exigir son decisiones del operador
+sobre la escala resultante -- no numeros que este modulo deba asumir.
 
 Y hay un motivo estructural por el que ninguna de las dos senales puede hacerlo
 hoy: en el dataset, la clase 'eating' contiene SOLO la parte de eating al 100%
@@ -196,7 +198,7 @@ def main():
     print("\n" + "=" * 70)
     print("COMO LEER ESTO")
     print("=" * 70)
-    print("El lazo de control necesita detectar que la intensidad BAJA de ~100% a ~80%.")
+    print("El lazo de control necesita detectar que la intensidad CAE respecto al pico.")
     print("Para eso la senal tiene que descender de forma GRADUAL a lo largo de la tanda.")
     print()
     print("  - Si una senal muestra una rampa descendente con recorrido amplio, sirve.")
