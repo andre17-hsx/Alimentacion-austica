@@ -62,6 +62,34 @@ INTENSITY_FLOOR_PERCENTILE = 25  # piso de ruido = percentil bajo de la envolven
                                   # se satura -- ver nota en feeding_intensity.py).
 INTENSITY_ACTIVE_DB = 10.0       # cuanto debe superar una ventana al piso para contar como activa
 
+# --- Umbrales calibrados del indice ---
+#
+# Salida de combine_intensity_metrics.py sobre ~300 clips por clase, ya con las
+# bandas 5-12k/1-3k y con las sesiones de junio reetiquetadas a baby_shrimp.
+# Se toma el punto de operacion con FALSOS POSITIVOS ACOTADOS AL 1%, no el que
+# maximiza exactitud balanceada: un falso positivo hace que el lazo crea que el
+# camaron sigue comiendo y siga alimentando -> sobrealimentacion, que es el fallo
+# que origino este proyecto. Un falso negativo solo retrasa un lanzamiento.
+#
+#   regimen        FP real   deteccion de eating real
+#   aireador ON      0.7%           97.0%
+#   aireador OFF     0.7%           87.0%
+#
+# Se exigen AMBAS condiciones (AND): ratio_db mira QUE BANDA domina el espectro,
+# pct_active mira CUANTAS ventanas del clip tienen actividad. Un fondo con
+# aireacion fuerte puede empujar el ratio sin tener densidad temporal de clicks.
+#
+# Verificado contra los 11 clips de referencia del 03/08 que el usuario juzgo a
+# oido: los 3 de 21:xx (no eating) y los 8 de 08:xx (eating real) se clasifican
+# los 11 correctamente. Ese chequeo esta en feeding_intensity.py --self-test.
+#
+# Si cambias CLICK_BAND_HZ, REFERENCE_BAND_HZ o el dataset, hay que recalibrar:
+#   python data_pipeline/combine_intensity_metrics.py --limit 300
+INTENSITY_THRESHOLDS = {
+    True:  {"ratio_db": -5.91, "pct_active": 1.30},   # aireador ON
+    False: {"ratio_db": -2.34, "pct_active": 4.39},   # aireador OFF
+}
+
 # --- Augmentation (Etapa C: mezcla aditiva Eating + ruido de aireador) ---
 # Rango de elevacion de energia (dB) en AIREADOR_BAND_HZ que el ruido mezclado debe aportar
 # sobre el piso del propio clip de Eating. Calibrado a partir de lo medido entre

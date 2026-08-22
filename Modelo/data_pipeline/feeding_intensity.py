@@ -81,7 +81,7 @@ from scipy import signal
 
 from config import (
     CLICK_BAND_HZ, REFERENCE_BAND_HZ, INTENSITY_WIN_S, INTENSITY_FLOOR_PERCENTILE,
-    INTENSITY_ACTIVE_DB,
+    INTENSITY_ACTIVE_DB, INTENSITY_THRESHOLDS,
 )
 from audio_io import load_wav
 
@@ -148,6 +148,22 @@ def feeding_intensity(path):
     return intensity_from_array(x, sr)
 
 
+def hay_eating(metricas, aireador_on):
+    """Aplica los umbrales calibrados de INTENSITY_THRESHOLDS al dict que
+    devuelve intensity_from_array/feeding_intensity.
+
+    `aireador_on` (bool) selecciona el par de umbrales: el indice NO es
+    comparable entre regimenes, asi que hay que decirle en cual esta. Ese dato
+    sale de AireadorDetector (sin TensorFlow) o de la cabeza 'aireador' del
+    modelo, ambos muy fiables (>99% de accuracy).
+
+    Se exigen AMBAS condiciones porque cada metrica mira algo distinto y se
+    complementan justo en los casos limite."""
+    u = INTENSITY_THRESHOLDS[bool(aireador_on)]
+    return (metricas["ratio_db"] >= u["ratio_db"]
+            and metricas["pct_active"] >= u["pct_active"])
+
+
 def _self_test():
     """Verifica el indice contra los clips de muestra locales, con los rangos
     medidos usando CLICK_BAND_HZ=(5000,12000) / REFERENCE_BAND_HZ=(1000,3000).
@@ -185,7 +201,26 @@ def _self_test():
             print(f"  {'OK ' if dentro else 'MAL'} pct_active={m['pct_active']:5.2f}%  "
                   f"ratio={m['ratio_db']:6.2f}dB  piso={m['floor_db']:6.1f}dB  "
                   f"{os.path.basename(p)}")
-    print("\nSelf-test:", "OK -- el indice reproduce la separacion medida" if ok else "FALLO")
+
+    # Chequeo de aceptacion: los umbrales calibrados deben clasificar bien los 11
+    # clips de referencia. Es el criterio que definimos con el usuario -- si un
+    # cambio futuro de bandas o de umbrales lo rompe, este test lo detecta.
+    print("\nClasificacion con los umbrales calibrados (regimen aireador ON):")
+    u = INTENSITY_THRESHOLDS[True]
+    print(f"  ratio_db >= {u['ratio_db']}  Y  pct_active >= {u['pct_active']}")
+    for nombre, paths, _pr, _rr in casos:
+        esperado = nombre.startswith("08:xx")
+        for p in paths:
+            m = feeding_intensity(p)
+            pred = hay_eating(m, aireador_on=True)
+            bien = (pred == esperado)
+            ok = ok and bien
+            print(f"  {'OK ' if bien else 'MAL'} {os.path.basename(p)[19:31]:14s} "
+                  f"-> {'EATING' if pred else 'no eating':10s} (esperado "
+                  f"{'EATING' if esperado else 'no eating'})")
+
+    print("\nSelf-test:", "OK -- el indice reproduce la separacion medida y "
+          "clasifica bien los 11 clips" if ok else "FALLO")
     return 0 if ok else 1
 
 
