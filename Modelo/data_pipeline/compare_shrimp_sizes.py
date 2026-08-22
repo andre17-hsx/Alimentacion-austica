@@ -32,7 +32,7 @@ import numpy as np
 from scipy import signal
 
 from config import ROOT_DIR, CLASS_EATING, CLASS_REPOSE
-from audio_io import list_class_wavs, try_load_wav, is_baby_shrimp
+from audio_io import list_class_wavs, try_load_wav, is_baby_shrimp, sample_paths
 from feeding_intensity import intensity_from_array
 from validate_intensity_index import auc, mejor_umbral
 
@@ -51,7 +51,7 @@ def perfil(x, sr):
 
 def medir(paths, nombre, limit):
     if limit:
-        paths = paths[:limit]
+        paths = sample_paths(paths, limit)
     total = len(paths)
     if total == 0:
         print(f"  [aviso] {nombre}: 0 archivos")

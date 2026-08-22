@@ -34,6 +34,7 @@ import numpy as np
 from config import ROOT_DIR, CLASS_REPOSE
 from audio_io import (
     list_class_wavs, try_load_wav, hydrophone_id_from_path, session_key_from_path,
+    sample_paths,
 )
 from feeding_intensity import intensity_from_array
 
@@ -57,7 +58,7 @@ def main():
 
     paths = list_class_wavs(ROOT_DIR, args.class_name)
     if args.limit:
-        paths = paths[:args.limit]
+        paths = sample_paths(paths, args.limit)
     total = len(paths)
     if total == 0:
         raise SystemExit(f"No se encontraron wavs en {ROOT_DIR}/{args.class_name}")

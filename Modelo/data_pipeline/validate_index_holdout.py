@@ -139,13 +139,19 @@ def main():
         print(f"    en TEST:   FP={fp_te*100:5.1f}%   deteccion={tp_te*100:5.1f}%   "
               f"(n={n_neg} sin eating, n={n_pos} con eating)  <- ESTE es el numero honesto")
 
-        caida = (tp_tr - tp_te) * 100
-        subida_fp = (fp_te - fp_tr) * 100
-        if abs(caida) > 10 or subida_fp > 3:
-            print(f"    [ojo] la deteccion cae {caida:+.1f} puntos y los FP suben {subida_fp:+.1f} "
-                  "al pasar a test:")
-            print("          los umbrales estaban sobreajustados a train. Considera calibrar con")
-            print("          mas datos o aceptar un punto de operacion mas conservador.")
+        d_det = (tp_te - tp_tr) * 100   # positivo = mejor en test
+        d_fp = (fp_te - fp_tr) * 100    # positivo = peor en test
+        verbo_det = "sube" if d_det >= 0 else "baja"
+        verbo_fp = "suben" if d_fp >= 0 else "bajan"
+        print(f"    De train a test: la deteccion {verbo_det} {abs(d_det):.1f} puntos, "
+              f"los FP {verbo_fp} {abs(d_fp):.1f} puntos.")
+        if d_fp > 3:
+            print("    [ojo] los falsos positivos se disparan fuera de train: los umbrales estan")
+            print("          sobreajustados. En el lazo de control esto significa mas")
+            print("          sobrealimentacion de la esperada -- NO uses estos umbrales todavia.")
+        elif abs(d_det) > 10:
+            print("    [ojo] la deteccion cambia mucho entre train y test: la calibracion es")
+            print("          inestable. Calibra con mas datos antes de fijar un punto de operacion.")
         else:
             print("    Se sostiene bien de train a test: los umbrales generalizan.")
 

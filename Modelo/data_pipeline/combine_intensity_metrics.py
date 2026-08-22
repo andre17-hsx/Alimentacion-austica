@@ -36,7 +36,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 import numpy as np
 
 from config import ROOT_DIR
-from audio_io import list_class_wavs, try_load_wav
+from audio_io import list_class_wavs, try_load_wav, sample_paths
 from feeding_intensity import intensity_from_array
 from validate_intensity_index import auc, mejor_umbral, CLASES, filtrar_sesiones
 
@@ -49,7 +49,7 @@ def medir(folder, etiqueta, limit, excluir_sesiones=None):
     if n_excl:
         print(f"  [{etiqueta}] {n_excl} clip(s) excluido(s) por sesion")
     if limit:
-        paths = paths[:limit]
+        paths = sample_paths(paths, limit)
     total = len(paths)
     if total == 0:
         print(f"  [aviso] {folder}: 0 archivos")

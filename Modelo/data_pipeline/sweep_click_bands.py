@@ -39,7 +39,7 @@ import numpy as np
 from scipy import signal
 
 from config import ROOT_DIR, CLICK_BAND_HZ, REFERENCE_BAND_HZ
-from audio_io import list_class_wavs, try_load_wav
+from audio_io import list_class_wavs, try_load_wav, sample_paths
 from validate_intensity_index import auc, mejor_umbral, CLASES, filtrar_sesiones
 
 BIN_HZ = 500.0
@@ -85,7 +85,7 @@ def medir(folder, etiqueta, limit, excluir):
     if n_excl:
         print(f"  [{etiqueta}] {n_excl} excluido(s) por sesion")
     if limit:
-        paths = paths[:limit]
+        paths = sample_paths(paths, limit)
     total = len(paths)
     if total == 0:
         return []

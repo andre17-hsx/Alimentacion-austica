@@ -32,7 +32,7 @@ from config import (
     ROOT_DIR, CLASS_EATING, CLASS_REPOSE, CLASS_REPOSE_AIREATION,
     CLASS_EATING_AIREATION_REAL, INTENSITY_ACTIVE_DB,
 )
-from audio_io import list_class_wavs, try_load_wav, session_key_from_path
+from audio_io import list_class_wavs, try_load_wav, session_key_from_path, sample_paths
 from feeding_intensity import intensity_from_array
 
 
@@ -62,7 +62,7 @@ def medir_clase(folder, etiqueta, limit=None, excluir_sesiones=None):
     if n_excl:
         print(f"  [{etiqueta}] {n_excl} clip(s) excluido(s) por sesion")
     if limit:
-        paths = paths[:limit]
+        paths = sample_paths(paths, limit)
     total = len(paths)
     if total == 0:
         print(f"  [aviso] {folder}: 0 archivos")

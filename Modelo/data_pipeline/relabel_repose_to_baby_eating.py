@@ -48,7 +48,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 import numpy as np
 
 from config import ROOT_DIR, CLASS_REPOSE, CLASS_EATING
-from audio_io import list_class_wavs, try_load_wav, session_key_from_path, is_baby_shrimp
+from audio_io import list_class_wavs, try_load_wav, session_key_from_path, is_baby_shrimp, sample_paths
 from feeding_intensity import intensity_from_array
 
 HOUR_RE = re.compile(r"\d{2}_\d{2}_\d{4}\s+(\d{2})_\d{2}_\d{2}")
@@ -67,7 +67,7 @@ def vara_de_eating(percentil, limit):
     que estamos tratando de decidir."""
     paths = [p for p in list_class_wavs(ROOT_DIR, CLASS_EATING) if not is_baby_shrimp(p)]
     if limit:
-        paths = paths[:limit]
+        paths = sample_paths(paths, limit)
     if not paths:
         raise SystemExit(f"No hay clips de referencia en {CLASS_EATING} (sin baby_shrimp)")
     print(f"Calculando la vara con {len(paths)} clips de {CLASS_EATING} (excluyendo baby_shrimp)...")

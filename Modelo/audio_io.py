@@ -6,6 +6,7 @@ import os
 import re
 import wave
 import glob
+import random
 import numpy as np
 
 from config import (
@@ -110,6 +111,24 @@ def list_class_wavs(root_dir, class_name):
     """Lista todos los .wav de una clase, recursivo (soporta subcarpetas por hidrofono)."""
     folder = os.path.join(root_dir, class_name)
     return sorted(glob.glob(os.path.join(folder, "**", "*.wav"), recursive=True))
+
+
+def sample_paths(paths, limit, seed=None):
+    """Muestra ALEATORIA reproducible de `limit` rutas.
+
+    Usar esto y NO paths[:limit]: list_class_wavs devuelve la lista ordenada
+    alfabeticamente, asi que quedarse con las primeras N toma todos los
+    '38test_*' antes que los '44test_*' y agrupa fechas -- una tajada sesgada
+    a un hidrofono y unas sesiones concretas, no una muestra representativa.
+    Ese sesgo hizo que las calibraciones del indice con --limit 300 reportaran
+    87% de deteccion cuando sobre el dataset completo daban 27%.
+
+    Con seed fijo el muestreo es reproducible entre corridas y entre scripts."""
+    if not limit or limit >= len(paths):
+        return paths
+    from config import RANDOM_SEED
+    rng = random.Random(RANDOM_SEED if seed is None else seed)
+    return sorted(rng.sample(paths, limit))
 
 
 def group_by_hydrophone(paths):

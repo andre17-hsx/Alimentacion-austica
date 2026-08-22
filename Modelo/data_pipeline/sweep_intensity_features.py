@@ -48,7 +48,7 @@ from config import (
     CLASS_EATING_AIREATION_REAL, CLICK_BAND_HZ, INTENSITY_WIN_S,
     INTENSITY_FLOOR_PERCENTILE, REFERENCE_BAND_HZ,
 )
-from audio_io import list_class_wavs, try_load_wav
+from audio_io import list_class_wavs, try_load_wav, sample_paths
 from feeding_intensity import _bandpass
 from validate_intensity_index import auc, mejor_umbral, CLASES
 
@@ -96,7 +96,7 @@ def features(x, sr):
 def medir(folder, etiqueta, limit):
     paths = list_class_wavs(ROOT_DIR, folder)
     if limit:
-        paths = paths[:limit]
+        paths = sample_paths(paths, limit)
     total = len(paths)
     if total == 0:
         print(f"  [aviso] {folder}: 0 archivos")
