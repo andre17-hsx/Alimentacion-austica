@@ -110,29 +110,69 @@ INTENSITY_THRESHOLDS = {
 # magnitud no se interpreta; nunca como medida de cuanto se esta comiendo.
 #
 # ANCLAS: 100% = masticacion plena (media de los 3 primeros clips de la tanda);
-# 0% = el punto donde EL USUARIO, escuchando, decidiria relanzar. Asi la escala
-# es directamente accionable: el lazo relanza cuando la intensidad llega a 0%,
-# y no hay que inventar un porcentaje de corte.
+# 0% = el piso al que llega la senal cuando la masticacion ceso (minimo de la
+# tanda). El umbral de relanzamiento NO es el ancla, es un porcentaje sobre esta
+# escala -- ver INTENSITY_RELAUNCH_PCT abajo.
 #
-# Medido sobre dos tandas reales del 30/07/2026, hidrofono 44:
+# (Intento anterior descartado: anclar 0% EN el punto de relanzamiento del
+# usuario. Fallaba porque ese punto no es el minimo -- en la tanda con aireacion
+# los clips 15, 16 y 18 estan por debajo del 17 que marco el usuario, asi que se
+# aplastaban todos a 0% y no quedaba rango donde poner un umbral.)
 #
-#   regimen   100%    0%    separacion  ruido clip-a-clip  SNR de la decision
-#   ON        0.71  -8.26     8.97 dB        1.20 dB             7.5
-#   OFF       8.70   3.65     5.05 dB        1.21 dB             4.2
+# Medido sobre dos tandas reales completas del 30/07/2026, hidrofono 44, con el
+# punto de relanzamiento marcado por el usuario escuchando:
 #
-# El SNR dice cuantas veces cabe el ruido en la separacion: >5 es solido, <3
-# dispararia por azar. El regimen ON es claramente mas facil para el indice
-# (mas separacion), aunque sea el mas dificil de oido -- con aireacion la banda
-# de referencia queda anclada por el ruido del aireador, mientras que sin
-# aireacion ambas bandas bajan juntas al ralear la masticacion y el cociente se
-# mueve menos.
+#   regimen   100%    0%    separacion  ruido   SNR   Spearman   forma de la curva
+#   ON        0.71  -8.26     8.97 dB   1.20    7.5    -0.961    rampa gradual
+#   OFF       8.70   4.83     3.87 dB   1.11    3.5    -0.332    plana y luego salto
+#
+# LOS DOS REGIMENES SE COMPORTAN DISTINTO, y esto cambia lo que el lazo puede
+# hacer en cada uno:
+#
+#   CON aireacion: ratio_db desciende de forma casi monotona durante toda la
+#   tanda (Spearman -0.961). Se puede SEGUIR la intensidad: tiene sentido hablar
+#   de "va por el 60%" y actuar sobre eso.
+#
+#   SIN aireacion: ratio_db se queda plano en ~7.5-9.2 dB durante los 22 clips
+#   de masticacion y cae de golpe 3.4 dB en un solo clip, justo en el punto que
+#   el usuario marco como relanzamiento (clip 22 = 8.21 -> clip 23 = 4.83). NO
+#   hay valores intermedios: no existe un "60%" que medir. El indice aqui sirve
+#   como DETECTOR DE TRANSICION, no como medida graduada.
+#
+# Causa fisica: con aireacion la banda de referencia queda anclada por el ruido
+# del aireador, asi que el cociente sigue la energia del click. Sin aireacion
+# ambas bandas bajan juntas al ralear la masticacion, y el cociente solo se
+# mueve cuando la actividad cesa de veras.
+#
+# Consecuencia practica: la logica del lazo NO puede ser la misma en los dos
+# regimenes. Con aireacion admite un umbral sobre una rampa; sin aireacion solo
+# admite detectar el salto.
 #
 # Calibrado con UNA tanda por regimen. Con mas tandas conviene revisar si las
 # anclas se mantienen entre dias.
 INTENSITY_SCALE_ANCHORS = {
-    True:  {"ratio_db_100": 0.71, "ratio_db_0": -8.26},   # aireador ON
+    True:  {"ratio_db_100": 0.71, "ratio_db_0": -9.68},   # aireador ON
     False: {"ratio_db_100": 8.70, "ratio_db_0": 3.65},    # aireador OFF
 }
+
+# Porcentaje de intensidad por debajo del cual corresponde relanzar.
+#
+# Derivado del punto que el usuario marco escuchando cada tanda, expresado en
+# esta escala:
+#   ON  -> su clip 17 equivale a ~14% de intensidad
+#   OFF -> su clip 23 equivale a ~23% de intensidad
+#
+# 25% es el valor que reproduce mejor las dos decisiones a la vez. Con el:
+#   OFF: dispara en el clip 23, exactamente donde el usuario dijo.
+#   ON:  dispara en el clip 14, unos 90s ANTES de su estimacion (17-18). El
+#        usuario dio ese punto como aproximado ("mas o menos el 17 u 18"), y en
+#        esa zona la senal ya esta en su piso (-7.1 a -9.7 dB desde el clip 14),
+#        asi que la diferencia cae dentro de la ambiguedad de ambos. CONFIRMAR
+#        con el operador si relanzar ~1.5 min antes es aceptable o prematuro.
+#
+# Cuantos clips seguidos exigir por debajo del umbral (histeresis) es decision
+# del operador; no se fija aqui.
+INTENSITY_RELAUNCH_PCT = 25.0
 
 # --- Augmentation (Etapa C: mezcla aditiva Eating + ruido de aireador) ---
 # Rango de elevacion de energia (dB) en AIREADOR_BAND_HZ que el ruido mezclado debe aportar
