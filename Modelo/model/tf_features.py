@@ -13,7 +13,9 @@ espectrograma solo no estaba explotando.
 """
 import os
 import sys
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # repo root, para importar config/audio_io
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, _REPO_ROOT)                                # config, audio_io
+sys.path.insert(0, os.path.join(_REPO_ROOT, "data_pipeline"))  # feeding_intensity
 
 import numpy as np
 import tensorflow as tf
@@ -81,7 +83,31 @@ def log_mel_spectrogram(audio):
     return log_mel  # (frames, N_MELS)
 
 
-N_AUX_FEATURES = 1
+N_AUX_FEATURES = 3  # kurtosis, ratio_db, pct_active
+
+
+def indice_aux(path_str):
+    """Calcula en numpy las features del indice de intensidad para un clip.
+
+    Por que dárselas al modelo: el CNN solo ve el log-mel, y aunque en principio
+    la informacion esta ahi, ratio_db es un CONTRASTE ESPECIFICO entre dos bandas
+    (5-12kHz vs 1-3kHz) que la red tendria que aprender a construir sola a partir
+    de 128 bandas mel. Con dataset limitado eso es pedir mucho, y ya medimos que
+    ese contraste separa fuerte (AUC 0.985 con aireacion, 0.906 sin). Pasarselo
+    explicito es la misma idea que ya funciono con la kurtosis.
+
+    Devuelve (ratio_db, pct_active). Si el clip es ilegible o degenerado, valores
+    neutros en vez de NaN: un NaN aqui envenena el gradiente de todo el batch."""
+    import numpy as _np
+    from feeding_intensity import feeding_intensity
+    try:
+        m = feeding_intensity(path_str)
+        r, p = m["ratio_db"], m["pct_active"]
+        if not _np.isfinite(r):
+            r = 0.0
+        return _np.float32(r), _np.float32(p)
+    except Exception:
+        return _np.float32(0.0), _np.float32(0.0)
 
 
 def clip_kurtosis(audio):
@@ -107,13 +133,25 @@ def clip_kurtosis(audio):
 def extract_features(path):
     """Punto de entrada usado por dataset.py: ruta de wav -> (espectrograma,
     features auxiliares). Espectrograma: tensor (frames, N_MELS, 1). Aux:
-    tensor (N_AUX_FEATURES,)."""
+    tensor (N_AUX_FEATURES,) = [kurtosis, ratio_db, pct_active].
+
+    Las tres son escalares con escalas muy distintas (log1p-kurtosis ~0-8,
+    ratio_db ~-15 a +12, pct_active ~0-15). No se normalizan aqui: model.py
+    les pone una BatchNormalization al entrar, que aprende la escala de los
+    datos reales en vez de fijarla a mano."""
     audio = load_audio(path)
     audio = pad_or_crop(audio)
     log_mel = log_mel_spectrogram(audio)
     log_mel = tf.expand_dims(log_mel, axis=-1)  # canal para Conv2D
 
-    aux = tf.stack([clip_kurtosis(audio)])
+    def _idx(path_tensor):
+        return indice_aux(path_tensor.numpy().decode("utf-8"))
+
+    ratio_db, pct_active = tf.py_function(_idx, [path], Tout=[tf.float32, tf.float32])
+    ratio_db.set_shape([])
+    pct_active.set_shape([])
+
+    aux = tf.stack([clip_kurtosis(audio), ratio_db, pct_active])
     aux.set_shape([N_AUX_FEATURES])
 
     return log_mel, aux

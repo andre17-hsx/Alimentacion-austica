@@ -12,7 +12,13 @@ coincidieran con lo que mide evaluate.py.
 
 El modelo tiene DOS entradas (verificado en el grafo del .keras):
     log_mel_spectrogram  (1291, 128, 1)
-    aux_features         (1,)          -> kurtosis del clip, comprimida con log1p
+    aux_features         (N_AUX_FEATURES,) -> kurtosis (log1p), ratio_db y
+                                              pct_active del indice de intensidad
+
+El numero de features auxiliares lo define tf_features.N_AUX_FEATURES, no se
+fija aqui: si cambia, el checkpoint viejo deja de servir y el Clasificador
+avisa al arrancar en vez de fallar con un error de shape al llegar el primer
+wav (ver _verificar_compatibilidad).
 """
 import os
 import sys
@@ -68,6 +74,28 @@ class Clasificador:
         if not os.path.exists(self.model_path):
             raise FileNotFoundError(f"No existe el modelo en {self.model_path}")
         self.model = tf.keras.models.load_model(self.model_path)
+        self._verificar_compatibilidad()
+
+    def _verificar_compatibilidad(self):
+        """Falla temprano y con mensaje claro si el modelo guardado espera un
+        numero de features auxiliares distinto del que produce tf_features.
+
+        Sin esto, cambiar N_AUX_FEATURES (ej. al agregar ratio_db y pct_active
+        al modelo) rompe la clasificacion en produccion con un error de shape
+        indescifrable, y solo cuando llega el primer wav -- no al arrancar."""
+        from tf_features import N_AUX_FEATURES
+        esperado = None
+        for entrada in self.model.inputs:
+            if "aux" in entrada.name:
+                esperado = int(entrada.shape[-1])
+                break
+        if esperado is not None and esperado != N_AUX_FEATURES:
+            raise RuntimeError(
+                f"El modelo en {self.model_path} espera {esperado} feature(s) auxiliar(es) "
+                f"pero tf_features.py produce {N_AUX_FEATURES}. El checkpoint quedo "
+                "desactualizado respecto al codigo: hay que reentrenar "
+                "(python model/train.py) antes de usarlo en produccion."
+            )
 
     def predecir(self, wav_path):
         """Ruta de un wav -> {"p_aireador": float, "p_eating": float}.

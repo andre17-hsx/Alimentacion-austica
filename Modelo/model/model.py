@@ -49,11 +49,18 @@ def build_model():
             x = tf.keras.layers.MaxPooling2D(pool_size=(1, 2))(x)
 
     x = tf.keras.layers.GlobalAveragePooling2D()(x)
-    # features auxiliares (ej. kurtosis del clip) concatenadas antes de las
-    # capas densas finales -- le dan a la red una senal explicita que el
-    # espectrograma por si solo no expone directamente (que tan "afilados"
-    # son los picos respecto al resto del clip).
-    x = tf.keras.layers.Concatenate()([x, aux_input])
+    # Features auxiliares concatenadas antes de las capas densas finales:
+    # kurtosis (que tan afilados son los picos), ratio_db (que banda domina el
+    # espectro) y pct_active (densidad temporal de actividad). Son contrastes
+    # concretos que el CNN tendria que reconstruir solo a partir de 128 bandas
+    # mel, y que ya medimos que separan fuerte -- darselos explicitos ahorra
+    # capacidad del modelo para lo que si tiene que aprender.
+    #
+    # BatchNormalization antes de concatenar porque las tres tienen escalas muy
+    # distintas (log1p-kurtosis ~0-8, ratio_db ~-15 a +12, pct_active ~0-15) y
+    # sin normalizar la de mayor magnitud dominaria el gradiente de la capa densa.
+    aux = tf.keras.layers.BatchNormalization(name="aux_norm")(aux_input)
+    x = tf.keras.layers.Concatenate()([x, aux])
     x = tf.keras.layers.Dense(64, activation="relu")(x)
     x = tf.keras.layers.Dropout(0.3)(x)
 
