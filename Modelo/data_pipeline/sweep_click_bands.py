@@ -46,15 +46,31 @@ BIN_HZ = 500.0
 MAX_HZ = 22000.0
 N_BINS = int(MAX_HZ / BIN_HZ)
 
+# Rangos observados por el operador a oido y en espectrograma (2026-08-31):
+#   aireacion: 700-4000 Hz
+#   eating:    2000-10000 Hz, hasta 12000 cuando es muy fuerte
+# De ahi salen dos zonas limpias que las candidatas de abajo intentan explotar:
+#   4000-12000 = eating SIN aireador encima  -> numerador
+#   700-2000   = aireador SIN eating encima  -> denominador
+# El solape 2000-4000 es la zona ambigua; se prueban candidatas que lo incluyen y
+# candidatas que lo evitan, para que el AUC decida si aporta o contamina.
+
 # candidatas de banda de clicks (numerador), en Hz
 NUMERADORES = [
     (3000, 8000), (3000, 10000), (3000, 12000), (3000, 16000), (3000, 18000),
     (5000, 12000), (5000, 16000), (5000, 18000), (5000, 20000),
     (8000, 16000), (8000, 18000), (12000, 18000), (16000, 20000),
+    # --- observacion del operador: eating limpio arranca donde muere el aireador ---
+    (4000, 10000), (4000, 12000), (4000, 13000), (4000, 16000),
+    (3000, 13000),
+    # --- incluyendo la zona de solape, solo viables con denominador <=2000 ---
+    (2000, 10000), (2000, 12000),
 ]
 # candidatas de banda de referencia (denominador), en Hz
 DENOMINADORES = [
     (500, 1500), (700, 1500), (700, 2000), (700, 3000), (1000, 3000), (500, 3000),
+    # --- observacion del operador: aireador puro (700-2000) y aireador completo ---
+    (700, 4000), (1000, 4000), (2000, 4000),
 ]
 
 BASE = (CLICK_BAND_HZ, REFERENCE_BAND_HZ)  # la configuracion actual
