@@ -91,6 +91,14 @@ def main():
             nuevos = 0
 
             for ruta, tamano, hid in listar_audios(raices):
+                # Se canonicaliza ANTES de usarla como clave en ningun sitio:
+                # `procesadas` viene normalizado desde la BD y `tamanos_previos`
+                # se compara consigo mismo entre pasadas, asi que las tres
+                # tienen que hablar la misma grafia. La ruta que da os.scandir
+                # hereda el separador de la raiz configurada, y sin normalizar,
+                # el mismo clip visto desde dos grafias de la raiz se reprocesa
+                # y se duplica en la BD (ver db.normalizar_ruta).
+                ruta = db.normalizar_ruta(ruta)
                 vistos[ruta] = tamano
                 if ruta in procesadas:
                     continue

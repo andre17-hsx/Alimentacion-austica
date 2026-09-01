@@ -152,6 +152,22 @@ DASHBOARD_OPCIONES_PAGINA = (25, 50, 100, 200)
 # respuesta.
 DASHBOARD_MAX_FILAS = _env_int("DASHBOARD_MAX_FILAS", 500)
 
+# Tope de clips que el grafico trae para un dia. Es una red de seguridad contra
+# una respuesta gigante, NO un limite operativo: en condiciones normales un
+# hidrofono produce ~2880 clips de 30s al dia, asi que no deberia acercarse.
+#
+# Si se alcanza, el grafico se queda con los clips MAS TEMPRANOS del dia y
+# pierde la cola -- por eso /api/grafico devuelve `truncado` y el dashboard lo
+# muestra. Antes se recortaba en silencio y parecia que no hubo grabaciones
+# despues de cierta hora, que es indistinguible de que el watcher se haya caido.
+#
+# Si lo alcanzas de verdad, el numero a revisar no es este: son filas duplicadas.
+# `uq_ruta` es UNIQUE sobre la RUTA, asi que el mismo clip alcanzado por dos
+# rutas distintas (dos raices, D:/ contra UNC) entra dos veces. Comprobacion:
+#   SELECT hora_grabacion, hidrofono, COUNT(*) n FROM detecciones
+#   GROUP BY hora_grabacion, hidrofono HAVING n > 1 LIMIT 10;
+GRAFICO_MAX_CLIPS = _env_int("GRAFICO_MAX_CLIPS", 20000)
+
 # --- MySQL ---
 MYSQL = {
     "host": _env("MYSQL_HOST", "localhost"),

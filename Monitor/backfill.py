@@ -141,7 +141,11 @@ def main():
             raise SystemExit(f"No se pudo conectar a MySQL: {e}\n"
                              f"Revisa Monitor/.env y que hayas corrido schema.sql")
         antes = len(candidatos)
-        candidatos = [(r, h) for r, h in candidatos if r not in ya]
+        # Misma grafia en los dos lados: `ya` viene normalizado desde la BD y
+        # `r` viene de os.scandir, que hereda el separador de --raiz. Comparar
+        # sin normalizar hacia que "C:/..." no reconociera lo guardado como
+        # "C:\..." y se reinsertara todo duplicado (ver db.normalizar_ruta).
+        candidatos = [(r, h) for r, h in candidatos if db.normalizar_ruta(r) not in ya]
         omitidos = antes - len(candidatos)
         if omitidos:
             print(f"{omitidos} ya estaban en la BD, se omiten (usa --reprocesar para rehacerlos).")

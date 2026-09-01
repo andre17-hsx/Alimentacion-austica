@@ -217,6 +217,7 @@
     let clips = [];
     let visibles = [];       // clips dentro de la ventana de zoom
     let modoPerfil = false;  // true cuando los clips no caben como barras
+    let graficoTruncado = false;  // el dia supero GRAFICO_MAX_CLIPS y falta su cola
     let DURACION_CLIP_S = {{ duracion_clip_s }};
     let UMBRAL_EATING_PCT = {{ umbral_eating * 100 }};
 
@@ -409,7 +410,10 @@
                       String(Math.round((h % 1) * 60)).padStart(2, '0');
       el.graficoRango.textContent =
         hh(vista.inicioH) + '–' + hh(vista.inicioH + vista.spanH) +
-        ' · ' + clips.length + ' clips en el dia';
+        ' · ' + clips.length + ' clips en el dia' +
+        /* Sin este aviso, un dia truncado se ve igual que un dia en que el
+           watcher dejo de grabar: el grafico simplemente se corta. */
+        (graficoTruncado ? ' · ATENCION: recortado, falta el final del dia' : '');
 
       // guias horizontales de 50 % y 100 %, para poder leer la altura
       const guias = crear('g', {});
@@ -461,11 +465,18 @@
 
       for (let i = 0; i < visibles.length; i++) visibles[i].x = xs[i];
 
-      // Separacion real entre clips consecutivos en pantalla. Es lo que decide
-      // la forma: si caben separados se dibujan barras, si no, perfil.
-      let hueco = Infinity;
-      for (let i = 1; i < xs.length; i++) hueco = Math.min(hueco, xs[i] - xs[i - 1]);
-      modoPerfil = xs.length > 1 && hueco < PASO_MIN;
+      /* La forma se decide por si los clips CABEN en el ancho disponible.
+         Antes se decidia con el hueco MINIMO entre clips consecutivos, y eso
+         dejaba la decision a merced de un solo par: bastaban dos filas con la
+         misma `hora_grabacion` (un backfill solapado con el watcher, un
+         reprocesado) para dar hueco = 0. Como el zoom escala los huecos pero
+         cero por cualquier factor sigue siendo cero, el grafico quedaba en
+         modo perfil de forma PERMANENTE -- las franjas no se ensanchaban al
+         acercar, y el color salia de PRIORIDAD, que pinta de verde toda
+         columna que contenga aunque sea un clip de eating.
+         Contar contra el ancho responde la pregunta real y es inmune a clips
+         duplicados o solapados. */
+      modoPerfil = visibles.length > 1 && visibles.length * PASO_MIN > ancho;
 
       if (modoPerfil) dibujarPerfil(capa, xs);
       else dibujarBarras(capa, xs);
@@ -566,6 +577,7 @@
       const d = await resp.json();
       DURACION_CLIP_S = d.duracion_clip_s || 30;
       UMBRAL_EATING_PCT = d.umbral_eating * 100;
+      graficoTruncado = !!d.truncado;
       clips = d.clips.map(c => ({ ...c, ms: new Date(c.t).getTime() }));
       dibujarLeyenda(new Set(clips.map(c => reglaDeDibujo(c).clase)));
       dibujarGrafico();

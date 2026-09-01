@@ -19,6 +19,7 @@ from monitor_config import (
     DASHBOARD_HOST, DASHBOARD_PORT, DASHBOARD_REFRESH_S, DASHBOARD_MAX_FILAS,
     DASHBOARD_POR_PAGINA, DASHBOARD_OPCIONES_PAGINA, HIDROFONOS,
     CLIP_DURACION_S, UMBRAL_EATING, AUDIO_ROOTS, AUDIO_EXTENSIONS,
+    GRAFICO_MAX_CLIPS,
 )
 
 app = Flask(__name__)
@@ -144,10 +145,17 @@ def api_grafico():
     except Exception as e:
         return jsonify({"error": str(e)}), 503
 
+    # Alcanzar el tope descarta la COLA del dia (la consulta ordena ascendente),
+    # asi que el grafico se cortaria a media tarde sin distinguirse de "el
+    # watcher se cayo". Se informa para que el dashboard lo diga en vez de
+    # dejar creer que no hubo grabaciones.
+    truncado = len(filas) >= GRAFICO_MAX_CLIPS
+
     return jsonify({
         "hidrofono": hidrofono,
         "dia": dia.isoformat(),
         "duracion_clip_s": CLIP_DURACION_S,
+        "truncado": truncado,
         # El grafico decide con este umbral que porcentaje dibuja y de que
         # color. Va en la respuesta y no incrustado en el JS para que al
         # recalibrarlo (ver reclasificar.py) el grafico se corrija solo, sin

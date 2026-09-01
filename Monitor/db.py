@@ -6,6 +6,7 @@ no necesita compilador ni cliente de MySQL instalado, que es lo que menos
 queremos pelear en un servidor Windows que ya tiene el entorno de TensorFlow
 armado y funcionando.
 """
+import os
 import contextlib
 from datetime import datetime
 
@@ -13,6 +14,36 @@ import pymysql
 from pymysql.cursors import DictCursor
 
 from monitor_config import MYSQL, DASHBOARD_MAX_FILAS
+
+
+def normalizar_ruta(ruta):
+    """Forma canonica de una ruta antes de tocar la BD.
+
+    `ruta` es la clave natural del sistema: uq_ruta es UNIQUE sobre ella y es lo
+    que hace que reprocesar un archivo ACTUALICE la fila en vez de duplicarla.
+    Pero esa garantia es a nivel de CADENA, y el mismo archivo puede llegar
+    escrito de dos formas.
+
+    Caso real que se dio: el watcher recorre AUDIO_ROOT del .env
+    (C:\\Users\\...\\Audios, con contrabarras) mientras un backfill se lanzo con
+    --raiz "C:/Users/.../Audios/2026/agosto" (con barras). os.scandir conserva
+    el separador de la raiz que recibe y solo agrega el suyo al descender, asi
+    que el mismo clip quedo como
+
+        C:\\Users\\...\\Audios\\2026\\agosto\\02_08_2026\\38\\clip.wav
+        C:/Users/.../Audios/2026/agosto\\02_08_2026\\38\\clip.wav
+
+    Dos cadenas distintas -> el UNIQUE no las relaciona -> fila duplicada. Y las
+    filas duplicadas rompen el dashboard de formas nada obvias: duplican el
+    conteo del dia (que llega al tope del grafico y le corta la cola), y dejan
+    dos clips a la misma hora, lo que fuerza al grafico a modo perfil de forma
+    permanente.
+
+    os.path.abspath normaliza separadores y resuelve rutas relativas. NO se usa
+    normcase porque en Windows pasa todo a minusculas, y la ruta se muestra en
+    el dashboard y se copia al portapapeles: preferimos conservarla legible.
+    Queda como residuo el caso de dos grafias que solo difieran en mayusculas."""
+    return os.path.abspath(ruta)
 
 
 @contextlib.contextmanager
@@ -85,7 +116,11 @@ def guardar_deteccion(ruta, archivo, hidrofono, hora_grabacion,
     `conn` opcional permite reusar una sola conexion en un lote grande
     (backfill.py) en vez de abrir una por archivo."""
     args = (
-        ruta, archivo, hidrofono, hora_grabacion, datetime.now().replace(microsecond=0),
+        # Se normaliza AQUI y no en quien llama: es el unico paso por el que
+        # pasan todos los escritores (watcher, backfill, reclasificar), asi que
+        # es el unico sitio donde la canonicalizacion no se puede saltar.
+        normalizar_ruta(ruta), archivo, hidrofono, hora_grabacion,
+        datetime.now().replace(microsecond=0),
         conf_eating, conf_aireacion, clasificacion, estado, detalle_error,
     )
     if conn is not None:
@@ -105,11 +140,11 @@ def rutas_registradas(conn=None):
     if conn is not None:
         with conn.cursor() as cur:
             cur.execute(sql)
-            return {r["ruta"] for r in cur.fetchall()}
+            return {normalizar_ruta(r["ruta"]) for r in cur.fetchall()}
     with conexion() as c:
         with c.cursor() as cur:
             cur.execute(sql)
-            return {r["ruta"] for r in cur.fetchall()}
+            return {normalizar_ruta(r["ruta"]) for r in cur.fetchall()}
 
 
 def _filtros(hidrofono, desde, hasta):
@@ -175,7 +210,7 @@ def ruta_por_id(fila_id):
             return fila["ruta"] if fila else None
 
 
-def listar_para_grafico(hidrofono=None, desde=None, hasta=None, limite=5000):
+def listar_para_grafico(hidrofono=None, desde=None, hasta=None, limite=None):
     """Todos los clips de un dia, en orden ascendente, con las columnas minimas
     que necesita el grafico de linea de tiempo.
 
@@ -185,9 +220,18 @@ def listar_para_grafico(hidrofono=None, desde=None, hasta=None, limite=5000):
     hidrofono y por dia -- pero se deja un `limite` como red de seguridad por si
     alguna vez entran clips mas cortos o duplicados.
 
+    OJO con ese limite: al ordenar ASCENDENTE, alcanzarlo descarta la COLA del
+    dia, no el principio. El sintoma es un grafico que se corta a media tarde y
+    parece que no hubo grabaciones despues -- indistinguible de que el watcher
+    se haya caido. Por eso quien llama debe comparar el numero de filas contra
+    el limite y avisar; ver `truncado` en app.api_grafico.
+
     Se piden solo las columnas que el grafico dibuja: traer `ruta` y
     `detalle_error` para miles de filas seria mover kilobytes de texto que nadie
     va a leer."""
+    if limite is None:
+        from monitor_config import GRAFICO_MAX_CLIPS
+        limite = GRAFICO_MAX_CLIPS
     where, args = _filtros(hidrofono, desde, hasta)
     sql = (
         "SELECT archivo, hora_grabacion, conf_eating, conf_aireacion, "
