@@ -164,6 +164,12 @@ def main():
                      help="fechas separadas por coma a excluir, ej. 05_06_2026,06_06_2026. "
                           "Para probar si una sesion sospechosa contamina la calibracion, "
                           "SIN mover ni borrar archivos")
+    ap.add_argument("--m1", default="ratio_db", help="primera metrica a combinar (default ratio_db)")
+    ap.add_argument("--m2", default="pct_active",
+                     help="segunda metrica a combinar (default pct_active). Ej. --m2 click_rate_hz "
+                          "para probar la cuenta de clicks discretos en vez de % de tiempo activo "
+                          "(mas robusta si algo contamina REFERENCE_BAND_HZ -- ver docstring de "
+                          "feeding_intensity.intensity_from_array)")
     args = ap.parse_args()
 
     print(f"ROOT_DIR = {ROOT_DIR}")
@@ -176,14 +182,15 @@ def main():
     if not filas:
         raise SystemExit("No se midio ningun clip. Revisa ROOT_DIR y los nombres de clase.")
 
-    analizar(filas, "aireador OFF", "repose", "eating")
-    analizar(filas, "aireador ON", "repose_aireation", "eating_aireation")
+    analizar(filas, "aireador OFF", "repose", "eating", m1=args.m1, m2=args.m2)
+    analizar(filas, "aireador ON", "repose_aireation", "eating_aireation", m1=args.m1, m2=args.m2)
 
     print("\nLos umbrales que salgan aqui son los que deberia usar el lazo de control,")
     print("aplicando el par correspondiente al regimen que detecte el aireador.")
 
     if args.out_csv:
-        campos = ["file", "label", "ratio_db", "pct_active", "prominence_db", "floor_db"]
+        campos = ["file", "label", "ratio_db", "pct_active", "click_rate_hz",
+                  "click_regularity_cv", "prominence_db", "floor_db"]
         with open(args.out_csv, "w", newline="", encoding="utf-8") as fh:
             w = csv.DictWriter(fh, fieldnames=campos)
             w.writeheader()

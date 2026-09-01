@@ -113,11 +113,38 @@ def intensity_from_array(x, sr):
 
     Devuelve un dict con:
       ratio_db    -- energia CLICK_BAND_HZ vs REFERENCE_BAND_HZ, en dB.
-                     METRICA PRINCIPAL: es la unica monotona a lo largo de una
-                     tanda, asi que es la que sirve como medida de intensidad.
+                     METRICA PRINCIPAL PARA MAGNITUD: es la unica monotona a lo
+                     largo de una tanda, asi que es la que sirve como medida de
+                     intensidad graduada (escala 0-100%). PERO es un COCIENTE
+                     entre bandas: si algo ajeno a la masticacion contamina
+                     REFERENCE_BAND_HZ (ej. un tono de equipo), el cociente se
+                     hunde aunque los clicks reales esten intactos. Caso real:
+                     44test_03_08_2026 15_22_10 (eating confirmado por el
+                     usuario) dio ratio_db=-6.59 (parecia repose) por un tono
+                     de ~1637Hz en la banda de referencia, mientras que
+                     click_rate_hz (16.1/s) lo identifico correctamente como
+                     eating fuerte -- identico al otro clip de referencia.
       pct_active  -- % de ventanas de 5ms con actividad de click sobre el piso.
-                     Solo compuerta binaria: su MAGNITUD no es interpretable
-                     como intensidad (ver nota sobre no-monotonicidad arriba).
+                     Compuerta binaria: su MAGNITUD no es interpretable como
+                     intensidad (ver nota sobre no-monotonicidad arriba).
+      click_rate_hz -- eventos de click discretos por segundo, DENTRO de
+                     CLICK_BAND_HZ (cuenta grupos de ventanas activas
+                     consecutivas, no el % de tiempo activo). Mas robusto que
+                     ratio_db para decidir SI/NO hay masticacion real, porque
+                     nunca mira REFERENCE_BAND_HZ -- inmune a que algo ajeno
+                     contamine esa banda (ver caso real arriba). NO es
+                     monotono a lo largo de una tanda (sube mientras el
+                     camaron agarra ritmo, luego baja -- Spearman -0.53/-0.41,
+                     mismo patron que pct_active): sirve para decidir SI es
+                     eating, no CUANTO. Validar y calibrar su umbral con
+                     combine_intensity_metrics.py --m1 ratio_db --m2
+                     click_rate_hz sobre el dataset completo antes de usarlo
+                     como filtro de produccion -- lo medido aqui es sobre muy
+                     pocos clips de referencia.
+      click_regularity_cv -- coef. de variacion (std/media) del intervalo entre
+                     clicks. Bajo = ritmo constante (masticacion real); alto =
+                     esporadico. NaN si hay menos de 3 clicks. Exploratorio:
+                     no calibrado todavia contra el dataset completo.
       prominence_db -- cuanto superan al piso las ventanas activas (mediana).
       floor_db    -- piso de ruido estimado, util para diagnostico.
       n_windows   -- cuantas ventanas se analizaron.
@@ -130,7 +157,8 @@ def intensity_from_array(x, sr):
     if n_windows < 2:
         # clip demasiado corto para medir densidad de actividad
         return dict(pct_active=0.0, prominence_db=0.0, ratio_db=float("-inf"),
-                    floor_db=float("-inf"), n_windows=n_windows)
+                    floor_db=float("-inf"), n_windows=n_windows,
+                    click_rate_hz=0.0, click_regularity_cv=float("nan"))
 
     xb = _bandpass(x, sr, CLICK_BAND_HZ)
     trimmed = xb[:n_windows * win].reshape(n_windows, win)
@@ -142,6 +170,25 @@ def intensity_from_array(x, sr):
     pct_active = 100.0 * float(np.mean(active))
     prominence_db = float(np.median(env_db[active] - floor_db)) if np.any(active) else 0.0
 
+    # click_rate_hz / click_regularity_cv: reusan el mismo `active` de arriba,
+    # pero cuentan EVENTOS discretos (grupos de ventanas activas consecutivas)
+    # en vez de fraccion de tiempo activo. Ver docstring de la funcion para el
+    # caso real que motivo esto.
+    cambios = np.diff(active.astype(int))
+    inicios = np.where(cambios == 1)[0] + 1
+    if active[0]:
+        inicios = np.r_[0, inicios]
+    n_clicks = int(len(inicios))
+    dur_s = len(x) / sr
+    click_rate_hz = (n_clicks / dur_s) if dur_s > 0 else 0.0
+    if n_clicks >= 3:
+        t_inicios = inicios * INTENSITY_WIN_S
+        intervalos = np.diff(t_inicios)
+        media_interv = float(np.mean(intervalos))
+        click_regularity_cv = float(np.std(intervalos) / media_interv) if media_interv > 0 else float("nan")
+    else:
+        click_regularity_cv = float("nan")
+
     # ratio de bandas sobre la señal completa (no filtrada)
     nperseg = min(4096, len(x))
     f, pxx = signal.welch(x, fs=sr, nperseg=nperseg, noverlap=nperseg // 2)
@@ -150,7 +197,8 @@ def intensity_from_array(x, sr):
     ratio_db = 10 * np.log10((click_p + 1e-20) / (ref_p + 1e-20))
 
     return dict(pct_active=pct_active, prominence_db=prominence_db, ratio_db=ratio_db,
-                floor_db=floor_db, n_windows=n_windows)
+                floor_db=floor_db, n_windows=n_windows, click_rate_hz=click_rate_hz,
+                click_regularity_cv=click_regularity_cv)
 
 
 def feeding_intensity(path):
