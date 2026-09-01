@@ -167,19 +167,22 @@
          ALTURA = un porcentaje de confianza (0-100 %)
          COLOR  = de que se trata
 
-       La regla (reglaDeDibujo) es:
+       La regla (reglaDeDibujo) mira UNICAMENTE `clasificacion`, la columna que
+       viene de la BD:
 
-         si conf_eating >= umbral  ->  VERDE, altura = conf_eating
-         si no                     ->  altura = conf_aireacion,
-                                       color = el de su clase
+         clase eating o eating_aireation  ->  VERDE, altura = conf_eating
+         clase repose_aireation           ->  AZUL,  altura = conf_aireacion
+         clase repose                     ->  GRIS,  altura = conf_aireacion
 
-       Es una regla cerrada, sin casos sueltos: la clasificacion sale de los
-       mismos umbrales, asi que cuando eating supera el umbral la clase solo
-       puede ser eating o eating_aireation (ambas verdes aqui), y cuando no lo
-       supera solo puede ser repose_aireation (azul) o repose (gris). Por eso
-       el grafico usa 3 colores y la tabla 4: el turquesa de eating_aireation
-       se funde con el verde en el grafico, a proposito -- de un vistazo,
-       verde = esta comiendo, sin importar el aireador.
+       Es una regla cerrada: son las 4 clases posibles. El grafico usa 3 colores
+       y la tabla 4 porque el turquesa de eating_aireation se funde con el verde
+       aqui, a proposito -- de un vistazo, verde = esta comiendo, sin importar
+       el aireador.
+
+       El grafico NO vuelve a comparar las probabilidades contra el umbral. Esa
+       comparacion ya la hizo el servidor al escribir la fila; repetirla aca
+       ponia al grafico y a la tabla a discrepar cada vez que el umbral del .env
+       se movia sin correr reclasificar.py.
 
        Los colores NO se leen desde JS: cada rect lleva la clase CSS
        f-<nombre> y el color vive junto al resto de la paleta en style.css. */
@@ -236,13 +239,26 @@
       return new Date(a, m - 1, d).getTime();
     }
 
+    /* Las dos clases de eating comparten el verde en el grafico. */
+    const CLASES_EATING = new Set(['eating', 'eating_aireation']);
+
     /* Que porcentaje y que color le toca a un clip. Unico lugar donde vive la
-       regla; el tooltip la reusa para no poder contradecir al dibujo. */
+       regla; el tooltip la reusa para no poder contradecir al dibujo.
+
+       Decide SOLO a partir de `clasificacion`, la columna que viene de la BD.
+       Antes rehacia la comparacion `conf_eating >= umbral` por su cuenta, y eso
+       daba dos fuentes de verdad para la misma decision: la tabla leia la
+       columna guardada y el grafico recalculaba con el umbral vivo del .env.
+       En cuanto los dos no coincidian -- que es lo normal, porque la columna
+       solo se reescribe cuando alguien corre reclasificar.py -- salian barras
+       VERDES sobre filas guardadas como repose/repose_aireation.
+       Ahora la columna manda: si esta desactualizada, el grafico y la tabla se
+       equivocan JUNTOS y `reclasificar.py` los corrige a los dos de una vez. */
     function reglaDeDibujo(c) {
       if (c.estado === 'error') {
         return { pct: 100, clase: 'error', canal: null };
       }
-      if (c.conf_eating >= UMBRAL_EATING_PCT) {
+      if (CLASES_EATING.has(c.clasificacion)) {
         return { pct: c.conf_eating, clase: 'eating', canal: 'eating' };
       }
       return { pct: c.conf_aireacion, clase: c.clasificacion, canal: 'aireacion' };
@@ -275,8 +291,8 @@
       }
       const nota = document.createElement('span');
       nota.className = 'leyenda-nota';
-      nota.textContent = 'altura = % de confianza (eating si supera '
-        + UMBRAL_EATING_PCT.toFixed(0) + ' %, si no aireacion)';
+      nota.textContent = 'altura = % de confianza (de eating si la clase es eating, '
+        + 'si no de aireacion) · umbral eating ' + UMBRAL_EATING_PCT.toFixed(0) + ' %';
       el.leyenda.appendChild(nota);
     }
 
