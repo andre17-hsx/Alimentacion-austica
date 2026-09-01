@@ -29,14 +29,40 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 
 import numpy as np
 
-from config import SPLITS_DIR
+from config import SPLITS_DIR, CLICK_BAND_HZ, REFERENCE_BAND_HZ
 from audio_io import try_load_wav
-from feeding_intensity import intensity_from_array
+import feeding_intensity as fi
 
 REGIMENES = [
     ("aireador OFF", "repose", "eating"),
     ("aireador ON", "repose_aireation", "eating_aireation"),
 ]
+
+# Candidatas de bandas a comparar, ademas de la configuracion actual de config.py.
+# Salen del barrido de sweep_click_bands.py (31/08/2026), que las dejo empatadas en
+# AUC bajo aireador (0.921 vs 0.923) pero separadas en exactitud balanceada. El
+# barrido elige la mejor de 150 combinaciones sobre el dataset completo, asi que ese
+# ranking es optimista por construccion: aqui se arbitra fuera de muestra.
+CANDIDATAS_EXTRA = [
+    ((5000, 12000), (2000, 4000)),
+    ((8000, 16000), (2000, 4000)),
+]
+
+
+def nombre_banda(par):
+    (c0, c1), (r0, r1) = par
+    return (f"{c0/1000:g}-{c1/1000:g}k / {r0/1000:g}-{r1/1000:g}k")
+
+
+def parse_candidatas(texto):
+    """'5000-12000/2000-4000,8000-16000/2000-4000' -> lista de pares de bandas."""
+    pares = []
+    for trozo in texto.split(","):
+        num, den = trozo.strip().split("/")
+        lo1, hi1 = (float(v) for v in num.split("-"))
+        lo2, hi2 = (float(v) for v in den.split("-"))
+        pares.append(((lo1, hi1), (lo2, hi2)))
+    return pares
 
 
 def cargar_split(nombre, incluir_sinteticos):
@@ -50,19 +76,35 @@ def cargar_split(nombre, incluir_sinteticos):
     return filas
 
 
-def medir(filas, nombre):
+def medir(filas, nombre, candidatas):
+    """Mide el indice para VARIAS combinaciones de bandas leyendo cada clip una
+    sola vez (la lectura del wav domina el costo, no el calculo).
+
+    Devuelve {nombre_de_banda: [metricas por clip]}, de forma que calibrar() y
+    aplicar() siguen recibiendo la misma lista plana de siempre.
+
+    intensity_from_array lee CLICK_BAND_HZ/REFERENCE_BAND_HZ como globales del
+    modulo feeding_intensity, asi que se reasignan ahi antes de cada llamada y se
+    restauran al final. No se toca config.py: esto es una medicion, no un cambio
+    de configuracion."""
     total = len(filas)
-    print(f"  midiendo {nombre} ({total} clips reales)...")
+    print(f"  midiendo {nombre} ({total} clips reales, {len(candidatas)} combinaciones)...")
     step = max(1, total // 20)
-    out = []
-    for i, r in enumerate(filas, start=1):
-        x, sr = try_load_wav(r["file"])
-        if x is not None:
-            m = intensity_from_array(x, sr)
-            m["label"] = r["label"]
-            out.append(m)
-        if i % step == 0 or i == total:
-            print(f"    [{i}/{total}] {100*i/total:.0f}%")
+    out = {nombre_banda(c): [] for c in candidatas}
+    orig = (fi.CLICK_BAND_HZ, fi.REFERENCE_BAND_HZ)
+    try:
+        for i, r in enumerate(filas, start=1):
+            x, sr = try_load_wav(r["file"])
+            if x is not None:
+                for cand in candidatas:
+                    fi.CLICK_BAND_HZ, fi.REFERENCE_BAND_HZ = cand
+                    m = fi.intensity_from_array(x, sr)
+                    m["label"] = r["label"]
+                    out[nombre_banda(cand)].append(m)
+            if i % step == 0 or i == total:
+                print(f"    [{i}/{total}] {100*i/total:.0f}%")
+    finally:
+        fi.CLICK_BAND_HZ, fi.REFERENCE_BAND_HZ = orig
     return out
 
 
@@ -109,51 +151,85 @@ def main():
                      help="tope de falsos positivos al calibrar (default 0.01 = 1%%)")
     ap.add_argument("--incluir-sinteticos", action="store_true",
                      help="incluye los clips sinteticos (por defecto se ignoran)")
+    ap.add_argument("--candidatas", default=None,
+                     help="bandas a comparar ademas de la actual, ej. "
+                          "'5000-12000/2000-4000,8000-16000/2000-4000'")
     args = ap.parse_args()
 
-    print(f"SPLITS_DIR = {SPLITS_DIR}")
-    print(f"Tope de falsos positivos al calibrar: {args.max_fp*100:.0f}%\n")
+    actual = (tuple(CLICK_BAND_HZ), tuple(REFERENCE_BAND_HZ))
+    extra = parse_candidatas(args.candidatas) if args.candidatas else CANDIDATAS_EXTRA
+    candidatas = [actual] + [c for c in extra if c != actual]
 
-    train = medir(cargar_split("train", args.incluir_sinteticos), "train")
-    test = medir(cargar_split("test", args.incluir_sinteticos), "test")
+    print(f"SPLITS_DIR = {SPLITS_DIR}")
+    print(f"Tope de falsos positivos al calibrar: {args.max_fp*100:.0f}%")
+    print(f"Bandas comparadas (la primera es la de config.py):")
+    for c in candidatas:
+        print(f"  - {nombre_banda(c)}")
+    print()
+
+    train = medir(cargar_split("train", args.incluir_sinteticos), "train", candidatas)
+    test = medir(cargar_split("test", args.incluir_sinteticos), "test", candidatas)
 
     print("\n" + "=" * 74)
     print("Umbrales calibrados SOLO con train, medidos SOLO en test")
     print("=" * 74)
 
+    resumen = {}
     for regimen, et_neg, et_pos in REGIMENES:
-        print(f"\n--- {regimen} ---")
-        cal = calibrar(train, et_neg, et_pos, args.max_fp)
-        if cal is None:
-            print("  [aviso] falta alguna clase en train, se omite")
-            continue
-        tp_tr, fp_tr, t1, t2 = cal
-        print(f"  Umbrales (de train):  ratio_db >= {t1:.2f}   Y   pct_active >= {t2:.2f}")
-        print(f"    en TRAIN:  FP={fp_tr*100:5.1f}%   deteccion={tp_tr*100:5.1f}%   (in-sample, optimista)")
+        print(f"\n=== {regimen} ===")
+        for cand in candidatas:
+            clave = nombre_banda(cand)
+            etiqueta = clave + ("  (actual)" if cand == actual else "")
+            print(f"\n--- bandas {etiqueta} ---")
+            cal = calibrar(train[clave], et_neg, et_pos, args.max_fp)
+            if cal is None:
+                print("  [aviso] falta alguna clase en train, se omite")
+                continue
+            tp_tr, fp_tr, t1, t2 = cal
+            print(f"  Umbrales (de train):  ratio_db >= {t1:.2f}   Y   pct_active >= {t2:.2f}")
+            print(f"    en TRAIN:  FP={fp_tr*100:5.1f}%   deteccion={tp_tr*100:5.1f}%   (in-sample, optimista)")
 
-        res = aplicar(test, et_neg, et_pos, t1, t2)
-        if res is None:
-            print("    en TEST:   [aviso] falta alguna clase en test")
-            continue
-        tp_te, fp_te, n_neg, n_pos = res
-        print(f"    en TEST:   FP={fp_te*100:5.1f}%   deteccion={tp_te*100:5.1f}%   "
-              f"(n={n_neg} sin eating, n={n_pos} con eating)  <- ESTE es el numero honesto")
+            res = aplicar(test[clave], et_neg, et_pos, t1, t2)
+            if res is None:
+                print("    en TEST:   [aviso] falta alguna clase en test")
+                continue
+            tp_te, fp_te, n_neg, n_pos = res
+            print(f"    en TEST:   FP={fp_te*100:5.1f}%   deteccion={tp_te*100:5.1f}%   "
+                  f"(n={n_neg} sin eating, n={n_pos} con eating)  <- ESTE es el numero honesto")
+            resumen[(regimen, clave)] = (tp_te, fp_te)
 
-        d_det = (tp_te - tp_tr) * 100   # positivo = mejor en test
-        d_fp = (fp_te - fp_tr) * 100    # positivo = peor en test
-        verbo_det = "sube" if d_det >= 0 else "baja"
-        verbo_fp = "suben" if d_fp >= 0 else "bajan"
-        print(f"    De train a test: la deteccion {verbo_det} {abs(d_det):.1f} puntos, "
-              f"los FP {verbo_fp} {abs(d_fp):.1f} puntos.")
-        if d_fp > 3:
-            print("    [ojo] los falsos positivos se disparan fuera de train: los umbrales estan")
-            print("          sobreajustados. En el lazo de control esto significa mas")
-            print("          sobrealimentacion de la esperada -- NO uses estos umbrales todavia.")
-        elif abs(d_det) > 10:
-            print("    [ojo] la deteccion cambia mucho entre train y test: la calibracion es")
-            print("          inestable. Calibra con mas datos antes de fijar un punto de operacion.")
-        else:
-            print("    Se sostiene bien de train a test: los umbrales generalizan.")
+            d_det = (tp_te - tp_tr) * 100   # positivo = mejor en test
+            d_fp = (fp_te - fp_tr) * 100    # positivo = peor en test
+            verbo_det = "sube" if d_det >= 0 else "baja"
+            verbo_fp = "suben" if d_fp >= 0 else "bajan"
+            print(f"    De train a test: la deteccion {verbo_det} {abs(d_det):.1f} puntos, "
+                  f"los FP {verbo_fp} {abs(d_fp):.1f} puntos.")
+            if d_fp > 3:
+                print("    [ojo] los falsos positivos se disparan fuera de train: los umbrales estan")
+                print("          sobreajustados. En el lazo de control esto significa mas")
+                print("          sobrealimentacion de la esperada -- NO uses estos umbrales todavia.")
+            elif abs(d_det) > 10:
+                print("    [ojo] la deteccion cambia mucho entre train y test: la calibracion es")
+                print("          inestable. Calibra con mas datos antes de fijar un punto de operacion.")
+            else:
+                print("    Se sostiene bien de train a test: los umbrales generalizan.")
+
+    if resumen:
+        print("\n" + "=" * 74)
+        print("RESUMEN EN TEST (deteccion / falsos positivos)")
+        print("=" * 74)
+        for regimen, _n, _p in REGIMENES:
+            filas = [(nombre_banda(c), resumen.get((regimen, nombre_banda(c)))) for c in candidatas]
+            filas = [(k, v) for k, v in filas if v is not None]
+            if not filas:
+                continue
+            print(f"\n  {regimen}")
+            print(f"    {'bandas':>18s} {'deteccion':>10s} {'FP':>8s}")
+            for k, (tp, fp) in filas:
+                marca = "  (actual)" if k == nombre_banda(actual) else ""
+                print(f"    {k:>18s} {tp*100:9.1f}% {fp*100:7.1f}%{marca}")
+        print("\n  Gana la que mas detecte SIN subir los falsos positivos. Si la actual")
+        print("  aguanta, el barrido estaba midiendo ruido y no hay que cambiar nada.")
 
     print("\nCompara la columna de TEST contra la matriz de confusion de model/evaluate.py:")
     print("ambos usan los mismos splits, asi que ahora si son numeros comparables.")
