@@ -6,6 +6,7 @@ Uso (desde la raiz del repo): python model/train.py
 """
 import os
 import sys
+import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # repo root, para importar config
 
 import tensorflow as tf
@@ -60,25 +61,98 @@ def main():
 
     os.makedirs(MODEL_OUT_DIR, exist_ok=True)
 
+    # Se declara una sola vez y se comparte con EpochProgress, para que la
+    # paciencia que se REPORTA no pueda quedar desfasada de la que realmente
+    # corta el entrenamiento.
+    patience = 10
+
     class EpochProgress(tf.keras.callbacks.Callback):
-        """Imprime una linea de resumen clara por epoca (ademas de la barra de
-        progreso de Keras), para que se vea avance aunque la salida este
-        redirigida a un log y la barra con \\r no se renderice bien."""
+        """Una linea compacta por epoca (ademas de la barra de Keras), pensada
+        para leerse cuando la salida va a un log y la barra con \\r no se
+        renderiza bien.
+
+        Antes se volcaban las 19 claves de `logs` como pares clave=valor: 481
+        caracteres por epoca, imposibles de escanear para ver una tendencia. El
+        CSVLogger sigue guardando TODO, asi que aca se prioriza lo que sirve
+        para decidir en vivo si vale la pena seguir esperando:
+
+        - tiempo por epoca (no esta en `logs`, y es lo que dice cuanto cuesta un
+          cambio de preprocesamiento);
+        - `mejor ... sin mejora N/patience`, que es el estado del early stopping.
+          Sin esto habia que reconstruirlo a ojo cruzando decenas de lineas, y
+          val_loss es ruidoso (una corrida real hizo 0.268 -> 0.657 -> 0.283),
+          asi que a ojo parece que empeora cuando solo oscila;
+        - se muestran las metricas de VALIDACION, no las de train: train corre
+          con sample_weights y validacion no, asi que ponerlas lado a lado
+          exagera la brecha y se lee como overfitting que no es tal.
+        """
+        def __init__(self, monitor, patience):
+            super().__init__()
+            self.monitor = monitor
+            self.patience = patience
+            self.best = None
+            self.best_epoch = None
+            self.sin_mejora = 0
+            self._t0 = None
+
+        @staticmethod
+        def _p(v):
+            """Proporciones sin el 0 inicial: .946 en vez de 0.9464. La cuarta
+            cifra decimal no cambia ninguna decision y ocupa ancho."""
+            return f"{v:.3f}".lstrip("0") if v is not None else "--"
+
+        def on_epoch_begin(self, epoch, logs=None):
+            self._t0 = time.perf_counter()
+
         def on_epoch_end(self, epoch, logs=None):
             logs = logs or {}
-            pct = 100 * (epoch + 1) / EPOCHS
-            resumen = "  ".join(f"{k}={v:.4f}" for k, v in logs.items())
-            print(f"[Epoca {epoch + 1}/{EPOCHS}] {pct:.0f}%  {resumen}")
+            dur = time.perf_counter() - self._t0 if self._t0 else 0.0
+            t = f"{dur:.0f}s" if dur < 100 else f"{int(dur // 60)}m{int(dur % 60):02d}s"
+
+            # Mismo criterio de mejora que EarlyStopping/ModelCheckpoint (menor
+            # es mejor: el monitor es siempre una loss).
+            actual = logs.get(self.monitor)
+            if actual is not None:
+                if self.best is None or actual < self.best:
+                    self.best, self.best_epoch, self.sin_mejora = actual, epoch + 1, 0
+                else:
+                    self.sin_mejora += 1
+
+            partes = [f"[{epoch + 1}/{EPOCHS}] {t}"]
+
+            lr = logs.get("learning_rate")
+            if lr is not None:
+                partes.append(f"lr={lr:.1e}")
+
+            # Prefijo de las metricas por cabeza: validacion si la hay.
+            pref = "val_" if "val_loss" in logs else ""
+            if pref:
+                partes.append(f"loss {logs['loss']:.3f}->val {logs['val_loss']:.3f}")
+            else:
+                partes.append(f"loss {logs.get('loss', float('nan')):.3f}")
+
+            for cabeza, etiqueta in (("aireador", "aire"), ("eating", "eat")):
+                partes.append(
+                    f"{etiqueta} acc {self._p(logs.get(pref + cabeza + '_accuracy'))}"
+                    f" P {self._p(logs.get(pref + cabeza + '_precision'))}"
+                    f" R {self._p(logs.get(pref + cabeza + '_recall'))}"
+                )
+
+            if self.best is not None:
+                partes.append(f"mejor {self.best:.3f} (ep{self.best_epoch})"
+                              f" sin mejora {self.sin_mejora}/{self.patience}")
+
+            print(" | ".join(partes))
 
     callbacks = [
         tf.keras.callbacks.ModelCheckpoint(
             os.path.join(MODEL_OUT_DIR, "best_model.keras"),
             monitor=monitor, save_best_only=True,
         ),
-        tf.keras.callbacks.EarlyStopping(monitor=monitor, patience=10, restore_best_weights=True),
+        tf.keras.callbacks.EarlyStopping(monitor=monitor, patience=patience, restore_best_weights=True),
         tf.keras.callbacks.ReduceLROnPlateau(monitor=monitor, factor=0.5, patience=5),
         tf.keras.callbacks.CSVLogger(os.path.join(MODEL_OUT_DIR, "training_log.csv")),
-        EpochProgress(),
+        EpochProgress(monitor, patience),
     ]
 
     print(f"\nIniciando entrenamiento: {EPOCHS} epocas maximo (early stopping puede parar antes)\n")
