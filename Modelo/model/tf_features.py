@@ -25,6 +25,7 @@ from config import (
     N_MELS, MEL_FMIN_HZ, MEL_FMAX_HZ,
 )
 from audio_io import load_wav as _load_wav_np
+from preprocess import bandpass_waveform as _bandpass_waveform
 
 
 def frames_count():
@@ -41,10 +42,20 @@ def load_audio(path):
     chunks extra de metadata (comunes en exports de interfaces de audio como
     ULTRAMIX) que son perfectamente validos y que nuestro propio lector si
     acepta. Se envuelve con tf.py_function para poder usarlo dentro del
-    pipeline de tf.data."""
+    pipeline de tf.data.
+
+    Aqui es tambien donde se aplica el preprocesamiento de forma de onda
+    (preprocess.bandpass_waveform, no-op si esta desactivado en config). Se hace
+    en ESTE punto y no en audio_io.load_wav a proposito: load_wav lo usa tambien
+    feeding_intensity() para calcular ratio_db, que compara 5-12kHz contra
+    1-3kHz y quedaria destruido si le llegara la señal ya filtrada (ver la nota
+    en preprocess.py). Colgado aqui, el filtro afecta al espectrograma y a la
+    kurtosis -- lo que oye el CNN -- y llega solo tanto al entrenamiento como a
+    Monitor/predict.py, que reusa extract_features()."""
     def _load(path_tensor):
         path_str = path_tensor.numpy().decode("utf-8")
-        data, _sr = _load_wav_np(path_str)
+        data, sr = _load_wav_np(path_str)
+        data = _bandpass_waveform(data, sr)
         return data.astype(np.float32)
 
     audio = tf.py_function(_load, [path], Tout=tf.float32)
@@ -158,4 +169,6 @@ def extract_features(path):
 
 
 if __name__ == "__main__":
+    from preprocess import describe as _describe
     print(f"N_SAMPLES={N_SAMPLES}  frames_count()={frames_count()}  N_MELS={N_MELS}  N_AUX_FEATURES={N_AUX_FEATURES}")
+    print(_describe())

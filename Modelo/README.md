@@ -70,7 +70,6 @@ pipeline/
 ├── audio_io.py             # lectura/escritura WAV, utilidades compartidas
 ├── data_pipeline/          # preparacion de datos (no requiere TensorFlow)
 │   ├── aireador_detector.py   # Etapa A: detector binario aireador ON/OFF
-│   ├── denoise.py              # Etapa B: sustraccion espectral / clicks adaptativos
 │   ├── augment_mix.py          # Etapa C: genera eating_aireation sintetico
 │   └── split_dataset.py        # arma train/val/test sin data leakage
 └── model/                   # entrenamiento (requiere TensorFlow)
@@ -95,7 +94,6 @@ pipeline/
 | `data_pipeline/audit_repose_chewing.py` | **Solo lectura.** Audita la clase `Repose` buscando clips con masticación audible (mal etiquetados, ya que `repose` significa silencio real — ver `docs/hallazgos.md`). Barre varias varas derivadas de la clase `eating` y desglosa los marcados por sesión, hidrófono y hora. No filtra por horario ni usa `ratio_db`, a diferencia del script de relabel | `ultramix_repose`, `ultramix_eating` | tabla en consola + CSV opcional (`--out-csv`) |
 | `data_pipeline/feeding_intensity.py` | Mide **cuánta** actividad de masticación hay (densidad de clicks 3-10kHz sobre el piso de ruido), a diferencia del clasificador que solo responde sí/no con la sigmoide saturada. Señal graduada para el lazo de control. `--self-test` verifica contra clips de referencia | ruta(s) `.wav` | `pct_active`, `ratio_db`, `prominence_db`, `floor_db` |
 | `data_pipeline/validate_intensity_index.py` | Valida/calibra el índice contra todo el dataset etiquetado, **separando por régimen de aireador** (el índice no es comparable entre ON y OFF). Reporta percentiles, AUC y mejor umbral por régimen. Sin TensorFlow | las 4 carpetas de clase | reporte en consola + CSV opcional (`--out-csv`) |
-| `data_pipeline/denoise.py` | Etapa B (opcional): sustracción espectral para limpiar el ruido del aireador, o detección de clicks con umbral adaptativo | `ultramix_repose_aireation` (perfil de ruido) + clip a limpiar | audio limpio / lista de onsets |
 | `data_pipeline/augment_mix.py` | Etapa C: genera `eating_aireation` sintético mezclando aditivamente Eating + Repose_aireation (mismo hidrófono, SNR/offset aleatorios) | `ultramix_eating`, `ultramix_repose_aireation` | WAVs sintéticos + `manifest.csv` de trazabilidad |
 | `data_pipeline/split_dataset.py` | Arma `train/val/test` agrupando por sesión (evita data leakage). Sintético → 100% train; real de eating_aireation → train/val/test por sesión (o por clip si hay <3 sesiones) | carpetas de clase + manifest sintético | `splits/{train,val,test}.csv` |
 | `model/tf_features.py` | Convierte un WAV en (log-mel spectrogram de tamaño fijo, features auxiliares — kurtosis del clip) | ruta `.wav` | `(tensor (frames, N_MELS, 1), tensor (N_AUX_FEATURES,))` |

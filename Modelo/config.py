@@ -214,6 +214,35 @@ N_MELS = 128
 MEL_FMIN_HZ = 50.0     # descarta zumbido electrico casi-DC (~<50Hz), presente en todas las clases por igual
 MEL_FMAX_HZ = 20000.0  # debe ser < TARGET_SR/2 (22050)
 
+# --- Preprocesamiento de la forma de onda (data_pipeline/preprocess.py) ---
+# Pasa-banda aplicado al audio ANTES de calcular el espectrograma y la kurtosis.
+# Motivacion acustica: la masticacion vive en ~2-10kHz (a veces hasta 12kHz) y el
+# aireador en ~0.7-4kHz, asi que arrancar la banda por encima del grueso del
+# aireador deja pasar el click y atenua la fuente de enmascaramiento.
+#
+# DESACTIVADO POR DEFECTO A PROPOSITO. Recortar la banda baja ya se probo una vez
+# (MEL_FMIN_HZ=500, commit de48714 -- ver la nota larga justo arriba) y al
+# reentrenar EMPEORO: repose->eating paso de 2.6% a 9.7% en test, porque <500Hz
+# no es un confusor sino la referencia de "esto es silencio" del modelo (84% de
+# la energia de la clase Repose). Un pasa-banda desde 2kHz es una version mas
+# agresiva de ese mismo recorte, y ademas se lleva por delante 0.7-2kHz, que es
+# justo lo que mas distingue al aireador -- la cabeza `aireador` podria degradarse
+# (le quedaria solo 2-8kHz de AIREADOR_BAND_HZ), y esa cabeza es la que elige el
+# par de umbrales en INTENSITY_THRESHOLDS. Tratarlo como experimento A/B:
+# entrenar con False, entrenar con True, comparar con model/evaluate.py MIRANDO
+# LAS DOS CABEZAS, y recien ahi decidir.
+PREPROCESS_BANDPASS_ENABLED = False
+PREPROCESS_BANDPASS_HZ = (2000.0, 12000.0)
+PREPROCESS_BANDPASS_ORDER = 4  # zero-phase (sosfiltfilt) => orden efectivo 8
+
+# Si activas el pasa-banda, alinea tambien el rango mel: con el filtro puesto,
+# las bandas mel fuera de PREPROCESS_BANDPASS_HZ solo capturan residuo de banda
+# de rechazo (ruido numerico), o sea que se desperdiciarian bins de las 128 en
+# zonas vacias. Poner MEL_FMIN_HZ/MEL_FMAX_HZ iguales a la banda del filtro
+# reparte las 128 bandas sobre la region util y sube la resolucion efectiva ahi.
+# No se hace automatico para que el A/B aisle una variable a la vez: primero
+# medir el filtro solo, despues el reajuste del rango mel.
+
 # Bajado de 16 a 8: tu servidor ya tiene 72% de RAM en uso (solo ~4.5GB libres),
 # asi que priorizamos no arriesgar esa memoria por sobre velocidad de entrenamiento.
 # Si el smoke test muestra RAM sobrando, puedes subirlo.

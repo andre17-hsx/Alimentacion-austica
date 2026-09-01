@@ -64,11 +64,11 @@ todos de una sola sesion (03/08, 09-12h, hidrofono 38) y esa metrica esta
 separando la SESION, no el comportamiento. Es un confundidor, no una señal.
 
 NOTA / trampa ya verificada -- no reemplazar el piso por mediana+k*MAD local:
-adaptive_click_onsets() en denoise.py usa ese enfoque y SE SATURA en audio denso
-en clicks: medido sobre clips reales dio 2.29 clicks/s en reposo contra 0.38 en
-eating real (invertido), porque los propios clicks elevan la mediana/MAD local y
-dejan de contarse como onsets. Por eso aqui el piso es un percentil global del
-clip, no un umbral adaptativo local.
+ese enfoque SE SATURA en audio denso en clicks. Se implemento y se midio sobre
+clips reales (en un denoise.py que ya se borro por no usarse): dio 2.29 clicks/s
+en reposo contra 0.38 en eating real, o sea INVERTIDO, porque los propios clicks
+elevan la mediana/MAD local y dejan de contarse como onsets. Por eso aqui el piso
+es un percentil global del clip, no un umbral adaptativo local.
 
 LIMITACION IMPORTANTE -- el indice NO es comparable entre regimenes de aireador:
 sin aireador el piso de ruido es muy bajo, asi que fluctuaciones minimas superan

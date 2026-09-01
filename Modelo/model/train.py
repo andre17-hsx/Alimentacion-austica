@@ -20,9 +20,14 @@ if TF_MAX_CPU_THREADS:
 
 from dataset import build_dataset
 from model import build_model
+from preprocess import describe as describe_preprocess
 
 
 def main():
+    # Queda en el log de la corrida: sin esto es facil comparar dos
+    # entrenamientos sin recordar cual llevaba el pasa-banda activado.
+    print(describe_preprocess())
+
     train_csv = os.path.join(SPLITS_DIR, "train.csv")
     val_csv = os.path.join(SPLITS_DIR, "val.csv")
 
