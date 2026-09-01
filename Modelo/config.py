@@ -231,7 +231,7 @@ MEL_FMAX_HZ = 20000.0  # debe ser < TARGET_SR/2 (22050)
 # par de umbrales en INTENSITY_THRESHOLDS. Tratarlo como experimento A/B:
 # entrenar con False, entrenar con True, comparar con model/evaluate.py MIRANDO
 # LAS DOS CABEZAS, y recien ahi decidir.
-PREPROCESS_BANDPASS_ENABLED = True
+PREPROCESS_BANDPASS_ENABLED = False
 PREPROCESS_BANDPASS_HZ = (2000.0, 12000.0)
 PREPROCESS_BANDPASS_ORDER = 4  # zero-phase (sosfiltfilt) => orden efectivo 8
 
