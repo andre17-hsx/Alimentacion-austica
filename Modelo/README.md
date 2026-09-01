@@ -92,6 +92,7 @@ pipeline/
 | `data_pipeline/aireador_detector.py` | Etapa A: calibra un umbral de energía (banda 700-8kHz) que separa aireador ON/OFF. Tolera archivos corruptos (los salta) y reporta los clips más "sospechosos" cerca del umbral, para revisarlos a mano | `ultramix_repose`, `ultramix_repose_aireation` | umbral en dB + lista de sospechosos (consola) |
 | `data_pipeline/quarantine_repose_outliers.py` | Saca de `Repose` los clips que, al escucharlos, resultaron ser ruido de señal/hardware (no aireación real) — los mueve a una carpeta de cuarentena fuera de las 4 clases, sin borrarlos. Dry-run por defecto, requiere `--apply` | salida de `aireador_detector.py` (recalculada) | archivos movidos a `_descartados_ruido_hidrofono/` |
 | `data_pipeline/quarantine_session.py` | Saca de cualquier clase TODOS los clips de una sesión/hidrófono específico (ej. una sesión antigua sin logs, con etiquetado dudoso confirmado por escucha) — los mueve a cuarentena sin borrarlos. Dry-run por defecto, requiere `--apply` | `--class`, `--session`, `--hydrophone` (argumentos) | archivos movidos a `_descartados_sesiones_dudosas/` |
+| `data_pipeline/audit_repose_chewing.py` | **Solo lectura.** Audita la clase `Repose` buscando clips con masticación audible (mal etiquetados, ya que `repose` significa silencio real — ver `docs/hallazgos.md`). Barre varias varas derivadas de la clase `eating` y desglosa los marcados por sesión, hidrófono y hora. No filtra por horario ni usa `ratio_db`, a diferencia del script de relabel | `ultramix_repose`, `ultramix_eating` | tabla en consola + CSV opcional (`--out-csv`) |
 | `data_pipeline/feeding_intensity.py` | Mide **cuánta** actividad de masticación hay (densidad de clicks 3-10kHz sobre el piso de ruido), a diferencia del clasificador que solo responde sí/no con la sigmoide saturada. Señal graduada para el lazo de control. `--self-test` verifica contra clips de referencia | ruta(s) `.wav` | `pct_active`, `ratio_db`, `prominence_db`, `floor_db` |
 | `data_pipeline/validate_intensity_index.py` | Valida/calibra el índice contra todo el dataset etiquetado, **separando por régimen de aireador** (el índice no es comparable entre ON y OFF). Reporta percentiles, AUC y mejor umbral por régimen. Sin TensorFlow | las 4 carpetas de clase | reporte en consola + CSV opcional (`--out-csv`) |
 | `data_pipeline/denoise.py` | Etapa B (opcional): sustracción espectral para limpiar el ruido del aireador, o detección de clicks con umbral adaptativo | `ultramix_repose_aireation` (perfil de ruido) + clip a limpiar | audio limpio / lista de onsets |
@@ -164,6 +165,9 @@ py -3.12 model/evaluate.py
 
 ## Notas
 
+- **Antes de proponer un cambio de bandas, umbrales o preprocesamiento, lee
+  [`docs/hallazgos.md`](docs/hallazgos.md)**: es la bitácora de lo que ya se midió y se
+  decidió, incluidas varias ideas razonables que se descartaron con datos.
 - `config.py` tiene rutas absolutas específicas del servidor donde se desarrolló esto —
   edítalas para tu propio entorno antes de correr nada.
 - Los `.gitignore` excluyen audio (`*.wav`), splits generados y el modelo entrenado — este
