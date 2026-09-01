@@ -3,8 +3,12 @@ CNN con backbone compartido y 2 salidas binarias (aireador ON/OFF, eating ON/OFF
 sobre log-mel spectrogram. Implementa la arquitectura de "2 etapas" que elegiste,
 pero como un solo modelo entrenado conjuntamente en vez de dos modelos separados:
 las dos tareas comparten las capas convolucionales (aprenden juntas que es "ruido
-de banda ancha estacionario" vs "click transitorio"), y cada cabeza se especializa
-al final.
+de banda ancha estacionario" vs "click transitorio"), pero DESDE GlobalAveragePooling
+en adelante cada cabeza tiene su propia Dense -- no comparten esa capa. Se separaron
+tras una regresion real: con una Dense final compartida, agregar ratio_db/pct_active
+como aux (pensadas para eating) tambien alimentaba al aireador y lo empeoro (99.5%
+-> 98.3% accuracy, repose_aireation->repose de 0.4% a 8.4%). Ver el comentario en
+build_model() para el detalle.
 
 Pooling temporal: los primeros 3 bloques usan MAXIMO en tiempo (necesario --
 un click dura solo 2-4 frames en la resolucion fina de las primeras capas;
@@ -49,23 +53,37 @@ def build_model():
             x = tf.keras.layers.MaxPooling2D(pool_size=(1, 2))(x)
 
     x = tf.keras.layers.GlobalAveragePooling2D()(x)
-    # Features auxiliares concatenadas antes de las capas densas finales:
-    # kurtosis (que tan afilados son los picos), ratio_db (que banda domina el
-    # espectro) y pct_active (densidad temporal de actividad). Son contrastes
-    # concretos que el CNN tendria que reconstruir solo a partir de 128 bandas
-    # mel, y que ya medimos que separan fuerte -- darselos explicitos ahorra
-    # capacidad del modelo para lo que si tiene que aprender.
+
+    # CABEZAS SEPARADAS a partir de aqui -- ya no comparten una unica Dense.
+    #
+    # Motivo (regresion real, medida): al agregar ratio_db/pct_active como aux
+    # y concatenarlas antes de una Dense(64) compartida por las dos cabezas,
+    # repose_aireation->repose subio de 0.4% a 8.4% y la deteccion de eating
+    # bajo de 96.6% a 94.4% (mas falsos negativos en eating que no es 100%
+    # puro). Con solo kurtosis como aux esto no pasaba -- el aireador daba
+    # 99.5%. La diferencia es que ratio_db es, en esencia, "que banda domina
+    # el espectro", una pregunta que se solapa con lo que el aireador tiene
+    # que decidir; meterla en una capa compartida obliga a esa cabeza a
+    # competir por una representacion que no le corresponde.
+    #
+    # Cabeza de aireador: SOLO el embedding del CNN, igual que en la version
+    # que daba 99.5% -- sin aux, no las necesita.
+    a = tf.keras.layers.Dense(32, activation="relu", name="aireador_dense")(x)
+    a = tf.keras.layers.Dropout(0.3)(a)
+    aireador_out = tf.keras.layers.Dense(1, activation="sigmoid", name="aireador")(a)
+
+    # Cabeza de eating: embedding del CNN + las 3 auxiliares. Aqui si tiene
+    # sentido: kurtosis, ratio_db y pct_active son justo los contrastes que
+    # ayudan a diferenciar eating de repose (ver tf_features.indice_aux).
     #
     # BatchNormalization antes de concatenar porque las tres tienen escalas muy
     # distintas (log1p-kurtosis ~0-8, ratio_db ~-15 a +12, pct_active ~0-15) y
     # sin normalizar la de mayor magnitud dominaria el gradiente de la capa densa.
     aux = tf.keras.layers.BatchNormalization(name="aux_norm")(aux_input)
-    x = tf.keras.layers.Concatenate()([x, aux])
-    x = tf.keras.layers.Dense(64, activation="relu")(x)
-    x = tf.keras.layers.Dropout(0.3)(x)
-
-    aireador_out = tf.keras.layers.Dense(1, activation="sigmoid", name="aireador")(x)
-    eating_out = tf.keras.layers.Dense(1, activation="sigmoid", name="eating")(x)
+    e = tf.keras.layers.Concatenate()([x, aux])
+    e = tf.keras.layers.Dense(64, activation="relu", name="eating_dense")(e)
+    e = tf.keras.layers.Dropout(0.3)(e)
+    eating_out = tf.keras.layers.Dense(1, activation="sigmoid", name="eating")(e)
 
     model = tf.keras.Model(inputs=[spec_input, aux_input], outputs={"aireador": aireador_out, "eating": eating_out})
     return model
