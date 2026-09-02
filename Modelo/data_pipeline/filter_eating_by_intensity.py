@@ -89,6 +89,10 @@ def main():
                           "es >= este factor por la mediana de click_rate_hz de los clips que SI "
                           "pasaron el filtro en la misma clase (default 0.7 = 70%%)")
     ap.add_argument("--apply", action="store_true", help="mueve de verdad (por defecto es dry-run)")
+    ap.add_argument("--force", action="store_true",
+                     help="salta la salvaguarda que detiene --apply si se moveria mas del 30%% de "
+                          "una clase (ver mensaje [DETENIDO]). Solo usar tras confirmar con "
+                          "diagnose_filter_by_session.py que el rechazo no es por sesion/fecha.")
     args = ap.parse_args()
     min_pct = args.min_pct if args.min_pct is not None else INTENSITY_RELAUNCH_PCT
 
@@ -143,6 +147,30 @@ def main():
         print("[DRY-RUN] nada se movio. Si el resultado se ve razonable, repite con --apply.")
         print("Los SOSPECHOSOS nunca se mueven automaticamente -- escuchalos antes de decidir.")
         return
+
+    # SALVAGUARDA: si el filtro rechaza una fraccion enorme de una clase, lo mas
+    # probable NO es que el dataset este mal etiquetado -- es que la escala de
+    # intensidad (calibrada con muy pocas sesiones) no generaliza a las demas
+    # sesiones/fechas del dataset (gain de grabacion distinto, etc). Confirmado
+    # en la practica: una corrida real rechazo 90% de eating (OFF) por
+    # intensidad_pct, y los clips de ejemplo que el usuario confirmo como
+    # eating real dieron RMS ~15dB mas fuerte que la sesion usada para
+    # calibrar las anclas. Aplicar el filtro a ciegas ahi habria destruido la
+    # clase eating del dataset.
+    if not args.force:
+        for clase, aire, a_mover, sospechosos, excluidos_baby, n_total in resumen:
+            n_candidatos = n_total - excluidos_baby
+            if n_candidatos == 0 or not a_mover:
+                continue
+            frac_movida = len(a_mover) / n_candidatos
+            if frac_movida > 0.30:
+                print(f"[DETENIDO] {clase}: esto moveria {len(a_mover)} de {n_candidatos} clips "
+                      f"({frac_movida*100:.0f}%). No se aplico nada.")
+                print("Una fraccion asi de alta normalmente significa que la escala de intensidad no")
+                print("generaliza a estas sesiones (corre diagnose_filter_by_session.py para")
+                print("confirmarlo), no que el dataset este mal etiquetado. Revisa eso antes de")
+                print("forzar con --force.")
+                return
 
     log_rows, sosp_rows = [], []
     for clase, aire, a_mover, sospechosos, _, _ in resumen:
