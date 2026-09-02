@@ -18,9 +18,10 @@ def load_wav(path, mono=True):
     """Devuelve (data float64 en [-1,1], sample_rate). Si mono=True y el archivo
     es estereo, promedia los canales.
 
-    Lanza RuntimeError (con la ruta incluida) si el archivo esta vacio, truncado
-    o no es un WAV valido -- comun en datasets grandes de campo (grabacion
-    interrumpida, archivo a medio escribir, etc.)."""
+    Lanza RuntimeError (con la ruta incluida) si el archivo esta vacio, truncado,
+    no es un WAV valido, o no existe -- comun en datasets grandes de campo
+    (grabacion interrumpida, archivo a medio escribir, manifiesto desactualizado
+    porque el archivo se movio/borro despues de generar el split, etc.)."""
     try:
         with wave.open(path, 'rb') as w:
             sr = w.getframerate()
@@ -28,10 +29,10 @@ def load_wav(path, mono=True):
             sw = w.getsampwidth()
             ch = w.getnchannels()
             raw = w.readframes(n)
-    except (EOFError, wave.Error) as e:
+    except (EOFError, wave.Error, OSError) as e:
         size = os.path.getsize(path) if os.path.exists(path) else -1
         detail = str(e) or type(e).__name__
-        raise RuntimeError(f"WAV invalido o corrupto: {path} ({size} bytes) -- {detail}") from e
+        raise RuntimeError(f"WAV invalido, corrupto o inexistente: {path} ({size} bytes) -- {detail}") from e
 
     if sw == 2:
         data = np.frombuffer(raw, dtype=np.int16).astype(np.float64) / 32768.0
