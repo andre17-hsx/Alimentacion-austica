@@ -73,11 +73,16 @@ def build_model():
     aireador_out = tf.keras.layers.Dense(1, activation="sigmoid", name="aireador")(a)
 
     # Cabeza de eating: embedding del CNN + las 3 auxiliares. Aqui si tiene
-    # sentido: kurtosis, ratio_db y pct_active son justo los contrastes que
+    # sentido: kurtosis, ratio_db y click_rate_hz son justo los contrastes que
     # ayudan a diferenciar eating de repose (ver tf_features.indice_aux).
+    # click_rate_hz reemplazo a pct_active (validado con holdout real que
+    # generaliza mucho mejor -- ver el comentario de INTENSITY_THRESHOLDS en
+    # config.py); el analisis de la regresion arriba se hizo con pct_active,
+    # pero el mecanismo (competencia entre cabezas por una capa compartida)
+    # es el mismo motivo por el que las cabezas quedaron separadas.
     #
     # BatchNormalization antes de concatenar porque las tres tienen escalas muy
-    # distintas (log1p-kurtosis ~0-8, ratio_db ~-15 a +12, pct_active ~0-15) y
+    # distintas (log1p-kurtosis ~0-8, ratio_db ~-15 a +12, click_rate_hz ~0-18) y
     # sin normalizar la de mayor magnitud dominaria el gradiente de la capa densa.
     aux = tf.keras.layers.BatchNormalization(name="aux_norm")(aux_input)
     e = tf.keras.layers.Concatenate()([x, aux])

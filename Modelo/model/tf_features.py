@@ -94,7 +94,7 @@ def log_mel_spectrogram(audio):
     return log_mel  # (frames, N_MELS)
 
 
-N_AUX_FEATURES = 3  # kurtosis, ratio_db, pct_active
+N_AUX_FEATURES = 3  # kurtosis, ratio_db, click_rate_hz
 
 
 def indice_aux(path_str):
@@ -103,20 +103,28 @@ def indice_aux(path_str):
     Por que dárselas al modelo: el CNN solo ve el log-mel, y aunque en principio
     la informacion esta ahi, ratio_db es un CONTRASTE ESPECIFICO entre dos bandas
     (5-12kHz vs 1-3kHz) que la red tendria que aprender a construir sola a partir
-    de 128 bandas mel. Con dataset limitado eso es pedir mucho, y ya medimos que
-    ese contraste separa fuerte (AUC 0.985 con aireacion, 0.906 sin). Pasarselo
+    de 128 bandas mel. Con dataset limitado eso es pedir mucho. Pasarselo
     explicito es la misma idea que ya funciono con la kurtosis.
 
-    Devuelve (ratio_db, pct_active). Si el clip es ilegible o degenerado, valores
-    neutros en vez de NaN: un NaN aqui envenena el gradiente de todo el batch."""
+    click_rate_hz (no pct_active): validado con separacion train/test real
+    (validate_index_holdout.py --m2 click_rate_hz) que generaliza mucho mejor
+    que pct_active -- FP en TEST 0.4%/0.0% (OFF/ON) contra 9.6%/0.2%. Cuenta
+    clicks discretos DENTRO de la banda de clicks (nunca mira la banda de
+    referencia), asi que tambien es inmune al modo de falla real que rompio
+    ratio_db en un caso confirmado (un tono de equipo contaminando la banda de
+    referencia hundio ratio_db a 0% pese a clicks reales y regulares -- ver el
+    comentario de INTENSITY_THRESHOLDS en config.py para el historial completo).
+
+    Devuelve (ratio_db, click_rate_hz). Si el clip es ilegible o degenerado,
+    valores neutros en vez de NaN: un NaN aqui envenena el gradiente del batch."""
     import numpy as _np
     from feeding_intensity import feeding_intensity
     try:
         m = feeding_intensity(path_str)
-        r, p = m["ratio_db"], m["pct_active"]
+        r, c = m["ratio_db"], m["click_rate_hz"]
         if not _np.isfinite(r):
             r = 0.0
-        return _np.float32(r), _np.float32(p)
+        return _np.float32(r), _np.float32(c)
     except Exception:
         return _np.float32(0.0), _np.float32(0.0)
 
@@ -144,10 +152,10 @@ def clip_kurtosis(audio):
 def extract_features(path):
     """Punto de entrada usado por dataset.py: ruta de wav -> (espectrograma,
     features auxiliares). Espectrograma: tensor (frames, N_MELS, 1). Aux:
-    tensor (N_AUX_FEATURES,) = [kurtosis, ratio_db, pct_active].
+    tensor (N_AUX_FEATURES,) = [kurtosis, ratio_db, click_rate_hz].
 
     Las tres son escalares con escalas muy distintas (log1p-kurtosis ~0-8,
-    ratio_db ~-15 a +12, pct_active ~0-15). No se normalizan aqui: model.py
+    ratio_db ~-15 a +12, click_rate_hz ~0-18). No se normalizan aqui: model.py
     les pone una BatchNormalization al entrar, que aprende la escala de los
     datos reales en vez de fijarla a mano."""
     audio = load_audio(path)
@@ -158,11 +166,11 @@ def extract_features(path):
     def _idx(path_tensor):
         return indice_aux(path_tensor.numpy().decode("utf-8"))
 
-    ratio_db, pct_active = tf.py_function(_idx, [path], Tout=[tf.float32, tf.float32])
+    ratio_db, click_rate_hz = tf.py_function(_idx, [path], Tout=[tf.float32, tf.float32])
     ratio_db.set_shape([])
-    pct_active.set_shape([])
+    click_rate_hz.set_shape([])
 
-    aux = tf.stack([clip_kurtosis(audio), ratio_db, pct_active])
+    aux = tf.stack([clip_kurtosis(audio), ratio_db, click_rate_hz])
     aux.set_shape([N_AUX_FEATURES])
 
     return log_mel, aux
