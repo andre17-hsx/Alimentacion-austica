@@ -30,6 +30,20 @@ de la escala se calibraron con camaron de tamano normal, y aplicarselas a
 camaron pequeno (que mastica mas debil por naturaleza) descartaria eating real
 solo por ser de un animal mas chico. Ver is_baby_shrimp() en audio_io.py.
 
+--sessions (opcional pero RECOMENDADO): acota el filtro a fechas concretas, en
+vez de correrlo sobre todo el dataset. Se agrego tras encontrar, con
+diagnose_filter_by_session.py, que el % que pasa el filtro varia muchisimo por
+sesion (0% en varias de febrero, 68-75% en junio) y que ni siquiera el usuario,
+escuchando, esta 100% seguro del eating en las sesiones mas debiles/ambiguas
+(camaron chico, dificil de distinguir a oido). Insistir en auditar esas
+sesiones con un indice acustico no tiene sentido si ni el oido humano puede.
+Mejor acotar el filtro a las sesiones donde el eating es CLARO y reconocible
+(tipicamente las mas recientes/con camaron mas grande) y dejar las demas
+intactas, confiando en la etiqueta original en vez de en el indice.
+
+Sin --sessions, el filtro corre sobre TODO el dataset -- ya no es el default
+recomendado tras lo encontrado, pero se deja disponible.
+
 SALVAGUARDA (importante, agregada tras un error real): intensidad_pct depende
 de ratio_db, que es un COCIENTE entre bandas -- si algo ajeno a la masticacion
 contamina REFERENCE_BAND_HZ (ej. un tono de equipo en ~1.6kHz), ratio_db se
@@ -70,7 +84,7 @@ import numpy as np
 from config import (
     ROOT_DIR, CLASS_EATING, CLASS_EATING_AIREATION_REAL, INTENSITY_RELAUNCH_PCT,
 )
-from audio_io import list_class_wavs, try_load_wav, is_baby_shrimp
+from audio_io import list_class_wavs, try_load_wav, is_baby_shrimp, session_key_from_path
 from feeding_intensity import intensity_from_array, intensidad_pct
 
 REGIMENES = [
@@ -93,9 +107,20 @@ def main():
                      help="salta la salvaguarda que detiene --apply si se moveria mas del 30%% de "
                           "una clase (ver mensaje [DETENIDO]). Solo usar tras confirmar con "
                           "diagnose_filter_by_session.py que el rechazo no es por sesion/fecha.")
+    ap.add_argument("--sessions", default=None,
+                     help="fechas separadas por coma (ej. 12_06_2026,13_06_2026) a las que acotar "
+                          "el filtro. RECOMENDADO: usa solo sesiones donde el eating es claro y "
+                          "reconocible (ver docstring). Sin esto, corre sobre TODO el dataset.")
     args = ap.parse_args()
     min_pct = args.min_pct if args.min_pct is not None else INTENSITY_RELAUNCH_PCT
+    sesiones = {s.strip() for s in args.sessions.split(",") if s.strip()} if args.sessions else None
 
+    if sesiones:
+        print(f"Acotado a {len(sesiones)} sesion(es): {', '.join(sorted(sesiones))}")
+    else:
+        print("[AVISO] sin --sessions: corriendo sobre TODO el dataset, incluidas sesiones donde ya "
+              "sabemos que el indice no es confiable (ver diagnose_filter_by_session.py). Considera "
+              "acotar con --sessions a las fechas con eating claro.")
     print(f"Umbral de 'eating considerable': intensidad >= {min_pct}%")
     print(f"Salvaguarda: debil con click_rate_hz >= {args.sospecha_margen*100:.0f}% de la mediana "
           f"de los que pasan -> SOSPECHOSO, no se mueve\n")
@@ -105,8 +130,15 @@ def main():
         todos = list_class_wavs(ROOT_DIR, clase)
         candidatos = [p for p in todos if not is_baby_shrimp(p)]
         excluidos_baby = len(todos) - len(candidatos)
-        print(f"--- {clase} ({nombre_regimen}) ---")
-        print(f"  {len(todos)} clips totales, {excluidos_baby} de baby_shrimp (se excluyen del filtro, no se tocan)")
+        if sesiones is not None:
+            antes = len(candidatos)
+            candidatos = [p for p in candidatos if session_key_from_path(p) in sesiones]
+            print(f"--- {clase} ({nombre_regimen}) ---")
+            print(f"  {len(todos)} clips totales, {excluidos_baby} de baby_shrimp (excluidos), "
+                  f"{antes - len(candidatos)} fuera de --sessions (excluidos, se quedan como estan)")
+        else:
+            print(f"--- {clase} ({nombre_regimen}) ---")
+            print(f"  {len(todos)} clips totales, {excluidos_baby} de baby_shrimp (se excluyen del filtro, no se tocan)")
         print(f"  midiendo {len(candidatos)} clips...")
 
         step = max(1, len(candidatos) // 10)
