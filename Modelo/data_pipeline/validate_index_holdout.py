@@ -19,6 +19,7 @@ debe calibrarse sobre audio real.
 Uso (desde la raiz del repo):
     python data_pipeline/validate_index_holdout.py
     python data_pipeline/validate_index_holdout.py --max-fp 0.02
+    python data_pipeline/validate_index_holdout.py --m2 click_rate_hz
 """
 import os
 import sys
@@ -108,15 +109,15 @@ def medir(filas, nombre, candidatas):
     return out
 
 
-def calibrar(datos, et_neg, et_pos, max_fp, n_grid=60):
-    """Elige el par de umbrales (ratio_db, pct_active) que maximiza deteccion
-    sujeto a falsos positivos <= max_fp. Solo mira los datos que se le pasen."""
+def calibrar(datos, et_neg, et_pos, max_fp, n_grid=60, m1="ratio_db", m2="pct_active"):
+    """Elige el par de umbrales (m1, m2) que maximiza deteccion sujeto a falsos
+    positivos <= max_fp. Solo mira los datos que se le pasen."""
     neg = [d for d in datos if d["label"] == et_neg]
     pos = [d for d in datos if d["label"] == et_pos]
     if not neg or not pos:
         return None
-    n1 = np.array([d["ratio_db"] for d in neg]); p1 = np.array([d["ratio_db"] for d in pos])
-    n2 = np.array([d["pct_active"] for d in neg]); p2 = np.array([d["pct_active"] for d in pos])
+    n1 = np.array([d[m1] for d in neg]); p1 = np.array([d[m1] for d in pos])
+    n2 = np.array([d[m2] for d in neg]); p2 = np.array([d[m2] for d in pos])
 
     q = np.linspace(0, 100, n_grid)
     c1 = np.unique(np.percentile(np.concatenate([n1, p1]), q))
@@ -135,13 +136,13 @@ def calibrar(datos, et_neg, et_pos, max_fp, n_grid=60):
     return mejor
 
 
-def aplicar(datos, et_neg, et_pos, t1, t2):
+def aplicar(datos, et_neg, et_pos, t1, t2, m1="ratio_db", m2="pct_active"):
     neg = [d for d in datos if d["label"] == et_neg]
     pos = [d for d in datos if d["label"] == et_pos]
     if not neg or not pos:
         return None
-    fp = float(np.mean([(d["ratio_db"] >= t1) and (d["pct_active"] >= t2) for d in neg]))
-    tp = float(np.mean([(d["ratio_db"] >= t1) and (d["pct_active"] >= t2) for d in pos]))
+    fp = float(np.mean([(d[m1] >= t1) and (d[m2] >= t2) for d in neg]))
+    tp = float(np.mean([(d[m1] >= t1) and (d[m2] >= t2) for d in pos]))
     return tp, fp, len(neg), len(pos)
 
 
@@ -154,6 +155,9 @@ def main():
     ap.add_argument("--candidatas", default=None,
                      help="bandas a comparar ademas de la actual, ej. "
                           "'5000-12000/2000-4000,8000-16000/2000-4000'")
+    ap.add_argument("--m1", default="ratio_db", help="primera metrica a combinar (default ratio_db)")
+    ap.add_argument("--m2", default="pct_active",
+                     help="segunda metrica a combinar (default pct_active). Ej. --m2 click_rate_hz")
     args = ap.parse_args()
 
     actual = (tuple(CLICK_BAND_HZ), tuple(REFERENCE_BAND_HZ))
@@ -162,6 +166,7 @@ def main():
 
     print(f"SPLITS_DIR = {SPLITS_DIR}")
     print(f"Tope de falsos positivos al calibrar: {args.max_fp*100:.0f}%")
+    print(f"Metricas: {args.m1}  Y  {args.m2}")
     print(f"Bandas comparadas (la primera es la de config.py):")
     for c in candidatas:
         print(f"  - {nombre_banda(c)}")
@@ -181,15 +186,15 @@ def main():
             clave = nombre_banda(cand)
             etiqueta = clave + ("  (actual)" if cand == actual else "")
             print(f"\n--- bandas {etiqueta} ---")
-            cal = calibrar(train[clave], et_neg, et_pos, args.max_fp)
+            cal = calibrar(train[clave], et_neg, et_pos, args.max_fp, m1=args.m1, m2=args.m2)
             if cal is None:
                 print("  [aviso] falta alguna clase en train, se omite")
                 continue
             tp_tr, fp_tr, t1, t2 = cal
-            print(f"  Umbrales (de train):  ratio_db >= {t1:.2f}   Y   pct_active >= {t2:.2f}")
+            print(f"  Umbrales (de train):  {args.m1} >= {t1:.2f}   Y   {args.m2} >= {t2:.2f}")
             print(f"    en TRAIN:  FP={fp_tr*100:5.1f}%   deteccion={tp_tr*100:5.1f}%   (in-sample, optimista)")
 
-            res = aplicar(test[clave], et_neg, et_pos, t1, t2)
+            res = aplicar(test[clave], et_neg, et_pos, t1, t2, m1=args.m1, m2=args.m2)
             if res is None:
                 print("    en TEST:   [aviso] falta alguna clase en test")
                 continue
