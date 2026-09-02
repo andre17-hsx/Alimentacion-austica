@@ -64,30 +64,43 @@ INTENSITY_ACTIVE_DB = 10.0       # cuanto debe superar una ventana al piso para 
 
 # --- Umbrales calibrados del indice ---
 #
-# Salida de combine_intensity_metrics.py sobre ~300 clips por clase, ya con las
-# bandas 5-12k/1-3k y con las sesiones de junio reetiquetadas a baby_shrimp.
-# Se toma el punto de operacion con FALSOS POSITIVOS ACOTADOS AL 1%, no el que
-# maximiza exactitud balanceada: un falso positivo hace que el lazo crea que el
-# camaron sigue comiendo y siga alimentando -> sobrealimentacion, que es el fallo
-# que origino este proyecto. Un falso negativo solo retrasa un lanzamiento.
+# METRICAS: ratio_db Y click_rate_hz (no pct_active). Historia de por que:
 #
-#   regimen        FP real   deteccion de eating real
-#   aireador ON      0.7%           97.0%
-#   aireador OFF     0.7%           87.0%
+#   1) Se calibro originalmente con ratio_db+pct_active sobre ~300 clips
+#      (in-sample). Se veia bien (FP 0.7%, deteccion 87-97%).
+#   2) validate_index_holdout.py (train/test separado por sesion) lo desmintio:
+#      en TEST, OFF daba FP=9.6% / deteccion=33.9% -- muy lejos de lo calibrado,
+#      sobreajustado.
+#   3) Se descubrio que ratio_db (cociente CLICK_BAND_HZ/REFERENCE_BAND_HZ) se
+#      rompe cuando algo ajeno contamina REFERENCE_BAND_HZ: un tono de equipo
+#      en un clip real de eating confirmado lo hundio a 0% de intensidad pese a
+#      tener clicks reales, regulares y bien distribuidos (369 clicks a 16/s,
+#      identico a un clip de referencia). Y por separado, compare_shrimp_sizes.py
+#      mostro que el camaron GRANDE genera mas energia relativa en 0.7-3kHz
+#      (justo REFERENCE_BAND_HZ), arrastrando ratio_db hacia abajo sin que sea
+#      un problema de intensidad real.
+#   4) click_rate_hz (cuenta de clicks discretos DENTRO de CLICK_BAND_HZ, nunca
+#      mira la banda de referencia) resulto inmune a ambos problemas y broke
+#      con mejor AUC que pct_active sobre el dataset completo (0.982 vs 0.957
+#      OFF; 0.997 vs 0.989 ON). Validado con holdout real:
 #
-# Se exigen AMBAS condiciones (AND): ratio_db mira QUE BANDA domina el espectro,
-# pct_active mira CUANTAS ventanas del clip tienen actividad. Un fondo con
-# aireacion fuerte puede empujar el ratio sin tener densidad temporal de clicks.
+#   regimen    FP TEST   deteccion TEST   (vs. lo viejo con pct_active)
+#   ON            0.0%          98.1%      (antes: FP=0.2%  deteccion=71.7%)
+#   OFF           0.4%          46.2%      (antes: FP=9.6%  deteccion=33.9%)
 #
-# Verificado contra los 11 clips de referencia del 03/08 que el usuario juzgo a
-# oido: los 3 de 21:xx (no eating) y los 8 de 08:xx (eating real) se clasifican
-# los 11 correctamente. Ese chequeo esta en feeding_intensity.py --self-test.
+# OFF sigue siendo el regimen dificil: la deteccion cae de 67% (train) a 46.2%
+# (test) -- calibracion inestable segun validate_index_holdout.py, hace falta
+# mas data para afinarla. Pero el FP se mantiene bajo y estable en ambos casos,
+# que es lo que mas importa (un falso positivo causa sobrealimentacion; un
+# falso negativo solo demora un lanzamiento). Usar como filtro CONSERVADOR de
+# calidad (quedarse con menos pero confiables), no como umbral de deteccion
+# exhaustiva.
 #
-# Si cambias CLICK_BAND_HZ, REFERENCE_BAND_HZ o el dataset, hay que recalibrar:
-#   python data_pipeline/combine_intensity_metrics.py --limit 300
+# Recalibrar si cambia CLICK_BAND_HZ, REFERENCE_BAND_HZ o el dataset:
+#   python data_pipeline/validate_index_holdout.py --m2 click_rate_hz
 INTENSITY_THRESHOLDS = {
-    True:  {"ratio_db": -5.91, "pct_active": 1.30},   # aireador ON
-    False: {"ratio_db": -2.34, "pct_active": 4.39},   # aireador OFF
+    True:  {"ratio_db": -9.96, "click_rate_hz": 2.80},   # aireador ON
+    False: {"ratio_db": -9.83, "click_rate_hz": 6.45},   # aireador OFF
 }
 
 # --- Escala de intensidad 0-100% para el lazo de control ---

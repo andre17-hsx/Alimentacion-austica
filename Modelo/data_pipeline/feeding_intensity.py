@@ -249,11 +249,14 @@ def hay_eating(metricas, aireador_on):
     sale de AireadorDetector (sin TensorFlow) o de la cabeza 'aireador' del
     modelo, ambos muy fiables (>99% de accuracy).
 
-    Se exigen AMBAS condiciones porque cada metrica mira algo distinto y se
-    complementan justo en los casos limite."""
+    Se exigen AMBAS condiciones. click_rate_hz (no pct_active) es la segunda
+    metrica desde que validate_index_holdout.py --m2 click_rate_hz confirmo,
+    con separacion train/test real, que generaliza mucho mejor: FP en TEST
+    0.4%/0.0% (OFF/ON) contra 9.6%/0.2% con pct_active. Ver el historial
+    completo en el comentario de INTENSITY_THRESHOLDS en config.py."""
     u = INTENSITY_THRESHOLDS[bool(aireador_on)]
     return (metricas["ratio_db"] >= u["ratio_db"]
-            and metricas["pct_active"] >= u["pct_active"])
+            and metricas["click_rate_hz"] >= u["click_rate_hz"])
 
 
 def _self_test():
@@ -299,7 +302,7 @@ def _self_test():
     # cambio futuro de bandas o de umbrales lo rompe, este test lo detecta.
     print("\nClasificacion con los umbrales calibrados (regimen aireador ON):")
     u = INTENSITY_THRESHOLDS[True]
-    print(f"  ratio_db >= {u['ratio_db']}  Y  pct_active >= {u['pct_active']}")
+    print(f"  ratio_db >= {u['ratio_db']}  Y  click_rate_hz >= {u['click_rate_hz']}")
     for nombre, paths, _pr, _rr in casos:
         esperado = nombre.startswith("08:xx")
         for p in paths:
