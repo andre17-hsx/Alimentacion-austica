@@ -114,6 +114,17 @@ MODEL_PATH = _env("MODEL_PATH", os.path.join(_REPO_ROOT, "Modelo", "trained_mode
 # Extensiones de audio que el watcher considera.
 AUDIO_EXTENSIONS = (".wav",)
 
+# --- Comparacion de modelos ---
+# CSV donde comparar_modelos.py deja la prediccion de CADA modelo sobre cada
+# clip, y de donde lee la pantalla /comparacion. Es material de trabajo, no del
+# sistema de produccion: se puede borrar sin consecuencias (solo obliga a volver
+# a correr comparar_modelos.py). La tabla `detecciones` no se toca.
+COMPARACIONES_CSV = _env("COMPARACIONES_CSV",
+                         os.path.join(_HERE, "comparaciones", "predicciones.csv"))
+# Tope de filas por peticion en la pantalla de comparacion, mismo motivo que
+# DASHBOARD_MAX_FILAS.
+COMPARACION_MAX_FILAS = _env_int("COMPARACION_MAX_FILAS", 500)
+
 # Duracion de cada clip en segundos. La usa el grafico de linea de tiempo para
 # saber que ancho darle a cada franja. Coincide con CLIP_DURATION_S de
 # ../Modelo/config.py, que es la ventana con la que se entreno el modelo.

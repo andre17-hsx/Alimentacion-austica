@@ -16,3 +16,7 @@ Thumbs.db
 # Monitor: credenciales y logs de produccion
 Monitor/.env
 Monitor/logs/
+
+# Salida de comparar_modelos.py: material de trabajo, se regenera corriendo el
+# script. Puede llegar a decenas de miles de filas y cambia en cada corrida.
+Monitor/comparaciones/

@@ -14,12 +14,13 @@ from datetime import date, datetime, timedelta
 
 from flask import Flask, jsonify, render_template, request, send_file
 
+import comparaciones
 import db
 from monitor_config import (
     DASHBOARD_HOST, DASHBOARD_PORT, DASHBOARD_REFRESH_S, DASHBOARD_MAX_FILAS,
     DASHBOARD_POR_PAGINA, DASHBOARD_OPCIONES_PAGINA, HIDROFONOS,
     CLIP_DURACION_S, UMBRAL_EATING, AUDIO_ROOTS, AUDIO_EXTENSIONS,
-    GRAFICO_MAX_CLIPS,
+    GRAFICO_MAX_CLIPS, COMPARACION_MAX_FILAS,
 )
 
 app = Flask(__name__)
@@ -237,6 +238,142 @@ def api_fechas():
     except Exception as e:
         return jsonify({"error": str(e)}), 503
     return jsonify([{"dia": f["dia"].isoformat(), "n": f["n"]} for f in filas])
+
+
+@app.route("/comparacion")
+def comparacion():
+    """Pantalla para poner dos modelos lado a lado.
+
+    Vive aparte del dashboard a proposito: el dashboard muestra lo que el
+    sistema esta decidiendo AHORA (una sola clasificacion, la de produccion), y
+    mezclar ahi las salidas de un modelo candidato haria dudar de que se esta
+    mirando. Esta pantalla no lee `detecciones`, lee el CSV que escribe
+    comparar_modelos.py."""
+    return render_template(
+        "comparacion.html",
+        hidrofonos=HIDROFONOS,
+        hidrofono_activo=_hidrofono_pedido(),
+        por_pagina=DASHBOARD_POR_PAGINA,
+        opciones_pagina=DASHBOARD_OPCIONES_PAGINA,
+    )
+
+
+@app.route("/api/comparacion/opciones")
+def api_comparacion_opciones():
+    """Que modelos y que dias hay en el CSV, para poblar los selectores.
+
+    Se lee el CSV entero para responder esto. Es asumible: son decenas de miles
+    de filas como mucho, y la alternativa (un indice aparte) puede quedar
+    desincronizada con el archivo, que es justo lo que no queremos en una
+    herramienta que se usa para decidir si un modelo entra a produccion."""
+    try:
+        filas = comparaciones.leer()
+    except Exception as e:
+        return jsonify({"error": str(e)}), 503
+    return jsonify({
+        "modelos": comparaciones.modelos(filas),
+        "dias": [d.isoformat() for d in comparaciones.dias(filas)],
+    })
+
+
+def _pivotar(filas, modelo_a, modelo_b):
+    """[filas largas] -> [{clip, a, b}] con solo los clips que TIENEN los dos.
+
+    Un clip evaluado por un modelo y no por el otro se descarta en vez de
+    pintarse con un hueco: no es una discrepancia, es una tanda incompleta, y
+    contarlo como diferencia seria mentir. El endpoint informa cuantos se
+    cayeron por eso para que se vea que falta correr el otro modelo."""
+    por_clip = {}
+    for f in filas:
+        if f["modelo"] not in (modelo_a, modelo_b):
+            continue
+        clip = por_clip.setdefault(f["ruta"], {})
+        clip[f["modelo"]] = f
+
+    completos, incompletos = [], 0
+    for clip in por_clip.values():
+        a, b = clip.get(modelo_a), clip.get(modelo_b)
+        if a is None or b is None:
+            incompletos += 1
+            continue
+        completos.append((a, b))
+
+    completos.sort(key=lambda par: par[0]["hora_grabacion"])
+    return completos, incompletos
+
+
+@app.route("/api/comparacion")
+def api_comparacion():
+    """Los clips de un dia con lo que dijo cada uno de los dos modelos.
+
+    `solo=discrepancias` deja unicamente los clips donde las etiquetas no
+    coinciden, que es el modo en el que esta pantalla se usa de verdad: en un
+    dia normal la inmensa mayoria de los clips son repose y los dos modelos
+    coinciden, asi que pasarlos todos por pantalla esconde las diferencias."""
+    modelo_a = (request.args.get("modelo_a") or "").strip()
+    modelo_b = (request.args.get("modelo_b") or "").strip()
+    if not modelo_a or not modelo_b:
+        return jsonify({"error": "hacen falta modelo_a y modelo_b"}), 400
+    if modelo_a == modelo_b:
+        return jsonify({"error": "modelo_a y modelo_b son el mismo"}), 400
+
+    hidrofono = _hidrofono_pedido()
+    dia, desde, hasta = _rango_del_dia(request.args.get("dia"))
+    solo_discrepancias = request.args.get("solo") == "discrepancias"
+    por_pagina = _entero("por_pagina", DASHBOARD_POR_PAGINA, 1, COMPARACION_MAX_FILAS)
+    pagina = _entero("pagina", 1, 1, 10_000_000)
+
+    try:
+        filas = comparaciones.leer()
+    except Exception as e:
+        return jsonify({"error": str(e)}), 503
+
+    filas = [f for f in filas
+             if f["hidrofono"] == hidrofono and desde <= f["hora_grabacion"] < hasta]
+    pares, incompletos = _pivotar(filas, modelo_a, modelo_b)
+
+    # Los conteos se calculan SIEMPRE sobre el dia entero, nunca sobre la pagina
+    # visible: "12 discrepancias" tiene que significar 12 en el dia, no 12 entre
+    # las 50 filas que ahora mismo se ven.
+    n_total = len(pares)
+    n_distintos = sum(1 for a, b in pares if a["clasificacion"] != b["clasificacion"])
+
+    if solo_discrepancias:
+        pares = [p for p in pares if p[0]["clasificacion"] != p[1]["clasificacion"]]
+
+    total = len(pares)
+    total_paginas = max(1, -(-total // por_pagina))
+    pagina = min(pagina, total_paginas)
+    visibles = pares[(pagina - 1) * por_pagina: pagina * por_pagina]
+
+    return jsonify({
+        "dia": dia.isoformat(),
+        "hidrofono": hidrofono,
+        "modelo_a": modelo_a,
+        "modelo_b": modelo_b,
+        "n_clips": n_total,
+        "n_discrepancias": n_distintos,
+        "n_incompletos": incompletos,
+        "total": total,
+        "pagina": pagina,
+        "por_pagina": por_pagina,
+        "total_paginas": total_paginas,
+        "desde_fila": (pagina - 1) * por_pagina + 1 if total else 0,
+        "hasta_fila": min(pagina * por_pagina, total),
+        "filas": [{
+            # El id es el de `detecciones`: es lo unico que /api/audio acepta.
+            "id": a["deteccion_id"],
+            "archivo": a["archivo"],
+            "hora": a["hora_grabacion"].strftime("%H:%M:%S"),
+            "distinto": a["clasificacion"] != b["clasificacion"],
+            "a": {"clasificacion": a["clasificacion"],
+                  "conf_eating": round(a["conf_eating"] * 100, 1),
+                  "conf_aireacion": round(a["conf_aireacion"] * 100, 1)},
+            "b": {"clasificacion": b["clasificacion"],
+                  "conf_eating": round(b["conf_eating"] * 100, 1),
+                  "conf_aireacion": round(b["conf_aireacion"] * 100, 1)},
+        } for a, b in visibles],
+    })
 
 
 def _comprobar_puerto_libre():

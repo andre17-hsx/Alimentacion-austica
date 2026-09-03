@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Comparar modelos</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <style>
+    /* Solo lo que esta pantalla necesita y el dashboard no tiene. El resto de
+       la apariencia (cabecera, filtros, tabla, badges, paginacion) sale tal
+       cual de style.css, para que las dos pantallas se vean como el mismo
+       programa y no haya dos definiciones del mismo boton. */
+
+    /* Mismo motivo que .reproductor[hidden] en style.css: el display: flex de
+       .filtros gana sobre el display: none del atributo [hidden]. */
+    .filtros[hidden] { display: none; }
+
+    /* Cabecera de dos niveles: el nombre del modelo manda sobre sus dos
+       columnas, para no repetirlo en cada una. */
+    th.grupo-modelo {
+      text-align: center;
+      border-left: 2px solid var(--borde-fuerte);
+      font-weight: 650;
+      max-width: 0;              /* deja que text-overflow recorte nombres largos */
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    td.inicio-grupo, th.inicio-grupo { border-left: 2px solid var(--borde-fuerte); }
+
+    /* La fila donde los modelos discrepan es lo unico que se viene a ver aqui,
+       asi que se marca por FONDO y por una barra a la izquierda: el color solo
+       no puede ser el unico portador de la informacion. */
+    tr.distinto { background: #fffaf0; }
+    tr.distinto td:first-child { box-shadow: inset 3px 0 0 var(--aviso); }
+
+    .resumen {
+      display: flex; flex-wrap: wrap; align-items: baseline; gap: 18px;
+      margin: 0 0 10px; font-size: 13px; color: var(--texto-medio);
+    }
+    .resumen strong { color: var(--texto); font-variant-numeric: tabular-nums; }
+    .resumen .aviso-incompletos { color: var(--aviso); font-size: 12px; }
+
+    .interruptor { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+    .sin-datos {
+      border: 1px solid var(--borde); border-radius: 8px; padding: 22px;
+      color: var(--texto-medio); font-size: 13px; line-height: 1.65; background: #fff;
+    }
+    .sin-datos code {
+      display: block; margin-top: 8px; padding: 9px 11px; background: #f3f6fa;
+      border-radius: 6px; font-size: 12px; white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Comparar modelos</h1>
+      <p class="sub">Que dijo cada modelo sobre el mismo clip &middot;
+        <a class="volver" href="/">&lsaquo; volver al monitor</a></p>
+    </div>
+    <span id="estado-conexion" class="estado">cargando...</span>
+  </header>
+
+  <!-- Los filtros se ocultan mientras no haya dos modelos en el CSV: unos
+       selectores vacios invitan a toquetearlos esperando que algo cambie, en
+       vez de leer las instrucciones de abajo. -->
+  <section class="filtros" id="filtros" hidden>
+    <div class="grupo">
+      <label class="etiqueta" for="modelo-a">Modelo A</label>
+      <select id="modelo-a"></select>
+    </div>
+
+    <div class="grupo">
+      <label class="etiqueta" for="modelo-b">Modelo B</label>
+      <select id="modelo-b"></select>
+    </div>
+
+    <div class="grupo">
+      <span class="etiqueta">Hidrofono</span>
+      <div class="segmentado" id="filtro-hidrofono">
+        {% for hid in hidrofonos %}
+        <button type="button" data-valor="{{ hid }}"
+                class="{% if hid == hidrofono_activo %}activo{% endif %}">{{ hid }}</button>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="grupo">
+      <label class="etiqueta" for="dia">Fecha</label>
+      <input type="date" id="dia">
+    </div>
+
+    <div class="grupo">
+      <label class="interruptor" for="solo-discrepancias">
+        <input type="checkbox" id="solo-discrepancias" checked>
+        Solo donde difieren
+      </label>
+    </div>
+
+    <div class="grupo">
+      <label class="etiqueta" for="por-pagina">Mostrar</label>
+      <select id="por-pagina">
+        {% for n in opciones_pagina %}
+        <option value="{{ n }}" {% if n == por_pagina %}selected{% endif %}>{{ n }} audios</option>
+        {% endfor %}
+      </select>
+    </div>
+  </section>
+
+  <main>
+    <!-- Mensaje de arranque en frio: sin este, la primera visita muestra una
+         tabla vacia y no hay forma de adivinar que falta correr un script. -->
+    <div class="sin-datos" id="sin-datos" hidden></div>
+
+    <div id="contenido" hidden>
+      <p class="resumen" id="resumen"></p>
+
+      <div class="tabla-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th class="col-hora" rowspan="2">Hora</th>
+              <th class="col-archivo" rowspan="2">Archivo</th>
+              <th class="grupo-modelo" colspan="2" id="cab-a"></th>
+              <th class="grupo-modelo" colspan="2" id="cab-b"></th>
+              <th class="col-audio inicio-grupo" rowspan="2">Audio</th>
+            </tr>
+            <tr>
+              <th class="col-clase inicio-grupo">Clasificacion</th>
+              <th class="col-num">Eating</th>
+              <th class="col-clase inicio-grupo">Clasificacion</th>
+              <th class="col-num">Eating</th>
+            </tr>
+          </thead>
+          <tbody id="tbody">
+            <tr class="vacio"><td colspan="7">Cargando...</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="reproductor" id="reproductor" hidden>
+        <span class="rep-archivo" id="rep-archivo"></span>
+        <audio id="audio" controls preload="none"></audio>
+        <label class="rep-ganancia" title="Amplifica la senal; el control de volumen del reproductor no pasa del 100 % del archivo">
+          Volumen
+          <select id="ganancia">
+            <option value="1">x1</option>
+            <option value="2">x2</option>
+            <option value="4">x4</option>
+            <option value="8">x8</option>
+            <option value="16">x16</option>
+          </select>
+        </label>
+        <button type="button" id="rep-cerrar" title="Cerrar reproductor">&times;</button>
+      </div>
+
+      <nav class="paginacion">
+        <span id="rango" class="rango"></span>
+        <div class="botones">
+          <button type="button" id="primera" title="Primera pagina">&laquo;</button>
+          <button type="button" id="anterior">Anterior</button>
+          <span id="indicador" class="indicador"></span>
+          <button type="button" id="siguiente">Siguiente</button>
+          <button type="button" id="ultima" title="Ultima pagina">&raquo;</button>
+        </div>
+      </nav>
+    </div>
+  </main>
+
+  <script>
+    'use strict';
+
+    /* Esta pantalla NO se auto-refresca, al contrario que el dashboard. Lo que
+       muestra es el resultado de una corrida manual de comparar_modelos.py: no
+       cambia solo, y un refresco periodico moviendo la tabla mientras alguien
+       compara clip a clip solo estorbaria. */
+
+    const el = {
+      conexion: document.getElementById('estado-conexion'),
+      modeloA: document.getElementById('modelo-a'),
+      modeloB: document.getElementById('modelo-b'),
+      filtros: document.getElementById('filtros'),
+      filtroHid: document.getElementById('filtro-hidrofono'),
+      dia: document.getElementById('dia'),
+      soloDif: document.getElementById('solo-discrepancias'),
+      porPagina: document.getElementById('por-pagina'),
+      sinDatos: document.getElementById('sin-datos'),
+      contenido: document.getElementById('contenido'),
+      resumen: document.getElementById('resumen'),
+      cabA: document.getElementById('cab-a'),
+      cabB: document.getElementById('cab-b'),
+      tbody: document.getElementById('tbody'),
+      rango: document.getElementById('rango'),
+      indicador: document.getElementById('indicador'),
+      primera: document.getElementById('primera'),
+      anterior: document.getElementById('anterior'),
+      siguiente: document.getElementById('siguiente'),
+      ultima: document.getElementById('ultima'),
+      reproductor: document.getElementById('reproductor'),
+      repArchivo: document.getElementById('rep-archivo'),
+      repCerrar: document.getElementById('rep-cerrar'),
+      audio: document.getElementById('audio'),
+      ganancia: document.getElementById('ganancia'),
+    };
+
+    const estado = {
+      hidrofono: '{{ hidrofono_activo }}',
+      dia: null,
+      pagina: 1,
+      porPagina: {{ por_pagina }},
+      totalPaginas: 1,
+    };
+
+    function escapar(s) {
+      return String(s).replace(/[&<>"']/g, c => (
+        { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    /* --- arranque: que hay en el CSV --- */
+
+    function explicarVacio(motivo) {
+      el.filtros.hidden = true;
+      el.contenido.hidden = true;
+      el.sinDatos.hidden = false;
+      el.sinDatos.innerHTML = motivo;
+    }
+
+    const AYUDA_CORRER = `Corre el script una vez por cada modelo que quieras comparar:
+<code>python comparar_modelos.py --modelo ../Modelo/trained_model/best_model.keras --dia 2026-06-12
+python comparar_modelos.py --modelo C:/ruta/al/candidato.keras --nombre candidato --dia 2026-06-12</code>`;
+
+    async function cargarOpciones() {
+      const resp = await fetch('/api/comparacion/opciones');
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.error || `HTTP ${resp.status}`);
+      }
+      const d = await resp.json();
+
+      if (d.modelos.length < 2) {
+        explicarVacio(
+          (d.modelos.length === 0
+            ? 'Todavia no hay ninguna prediccion guardada.'
+            : `Solo hay un modelo guardado (<strong>${escapar(d.modelos[0])}</strong>), y para comparar hacen falta dos.`)
+          + '<br>' + AYUDA_CORRER);
+        return false;
+      }
+
+      // A y B arrancan en los dos primeros modelos distintos; si hay mas, se
+      // eligen a mano. Poner el mismo en los dos lados no compara nada, asi que
+      // el <select> de B nunca ofrece el que ya esta en A.
+      el.modeloA.innerHTML = d.modelos.map(m =>
+        `<option value="${escapar(m)}">${escapar(m)}</option>`).join('');
+      el.modeloA.value = d.modelos[0];
+      sincronizarB(d.modelos, d.modelos[1]);
+
+      // La fecha por defecto es el dia MAS RECIENTE que tenga predicciones, no
+      // hoy: lo normal es comparar sobre un dia historico concreto, y abrir en
+      // "hoy" mostraria una tabla vacia casi siempre.
+      el.dia.innerHTML = '';
+      estado.dia = d.dias[0];
+      el.dia.value = estado.dia;
+      if (d.dias.length) {
+        el.dia.min = d.dias[d.dias.length - 1];
+        el.dia.max = d.dias[0];
+      }
+
+      el.sinDatos.hidden = true;
+      el.filtros.hidden = false;
+      el.contenido.hidden = false;
+      return true;
+    }
+
+    let modelosDisponibles = [];
+
+    function sincronizarB(modelos, preferido) {
+      modelosDisponibles = modelos;
+      const otros = modelos.filter(m => m !== el.modeloA.value);
+      const elegido = otros.includes(preferido) ? preferido
+                    : (otros.includes(el.modeloB.value) ? el.modeloB.value : otros[0]);
+      el.modeloB.innerHTML = otros.map(m =>
+        `<option value="${escapar(m)}">${escapar(m)}</option>`).join('');
+      el.modeloB.value = elegido;
+    }
+
+    /* --- tabla --- */
+
+    function celdasModelo(m, primera) {
+      const clase = primera ? ' inicio-grupo' : '';
+      return `<td class="col-clase${clase}"><span class="badge b-${m.clasificacion}">${m.clasificacion}</span></td>` +
+             `<td class="col-num">${m.conf_eating.toFixed(1)} %</td>`;
+    }
+
+    function filaHTML(f) {
+      return `<tr class="${f.distinto ? 'distinto' : ''}">
+        <td class="col-hora">${f.hora}</td>
+        <td class="col-archivo" title="${escapar(f.archivo)}">${escapar(f.archivo)}</td>
+        ${celdasModelo(f.a, true)}
+        ${celdasModelo(f.b, true)}
+        <td class="col-audio inicio-grupo">
+          <button type="button" class="acc acc-play" data-id="${f.id}"
+                  title="Escuchar este clip">&#9654;</button>
+        </td>
+      </tr>`;
+    }
+
+    function pintarResumen(d) {
+      const pct = d.n_clips ? (100 * d.n_discrepancias / d.n_clips) : 0;
+      let html = `<span><strong>${d.n_clips}</strong> clip(s) con prediccion de los dos modelos</span>`
+               + `<span><strong>${d.n_discrepancias}</strong> discrepancia(s) &middot; ${pct.toFixed(1)} %</span>`;
+      // Un clip que solo tiene uno de los dos modelos no es una diferencia: es
+      // una tanda a medias. Se avisa para que se entienda por que el total no
+      // cuadra con los clips del dia en el dashboard.
+      if (d.n_incompletos) {
+        html += `<span class="aviso-incompletos">${d.n_incompletos} clip(s) excluido(s): `
+              + `solo uno de los dos modelos los evaluo</span>`;
+      }
+      el.resumen.innerHTML = html;
+    }
+
+    function pintarPaginacion(d) {
+      estado.pagina = d.pagina;
+      estado.totalPaginas = d.total_paginas;
+      el.rango.textContent = d.total
+        ? `${d.desde_fila}–${d.hasta_fila} de ${d.total}`
+        : 'sin resultados';
+      el.indicador.textContent = `Pagina ${d.pagina} de ${d.total_paginas}`;
+      const enPrimera = d.pagina <= 1, enUltima = d.pagina >= d.total_paginas;
+      el.primera.disabled = enPrimera;
+      el.anterior.disabled = enPrimera;
+      el.siguiente.disabled = enUltima;
+      el.ultima.disabled = enUltima;
+    }
+
+    async function cargar() {
+      const params = new URLSearchParams({
+        modelo_a: el.modeloA.value,
+        modelo_b: el.modeloB.value,
+        hidrofono: estado.hidrofono,
+        dia: estado.dia,
+        pagina: estado.pagina,
+        por_pagina: estado.porPagina,
+      });
+      if (el.soloDif.checked) params.set('solo', 'discrepancias');
+
+      const resp = await fetch(`/api/comparacion?${params}`);
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.error || `HTTP ${resp.status}`);
+      }
+      const d = await resp.json();
+
+      el.cabA.textContent = d.modelo_a;
+      el.cabA.title = d.modelo_a;
+      el.cabB.textContent = d.modelo_b;
+      el.cabB.title = d.modelo_b;
+
+      pintarResumen(d);
+      el.tbody.innerHTML = d.filas.length
+        ? d.filas.map(filaHTML).join('')
+        : `<tr class="vacio"><td colspan="7">${
+             d.n_clips === 0
+               ? 'Ninguno de estos clips tiene prediccion de los dos modelos. Revisa el dia, el hidrofono, o corre comparar_modelos.py sobre este rango.'
+               : (el.soloDif.checked
+                   ? 'Los dos modelos coinciden en los ' + d.n_clips + ' clip(s) de este dia.'
+                   : 'Sin clips para este filtro.')
+           }</td></tr>`;
+      pintarPaginacion(d);
+    }
+
+    async function refrescar() {
+      try {
+        await cargar();
+        el.conexion.textContent = `leido ${new Date().toLocaleTimeString('es-EC')}`;
+        el.conexion.className = 'estado ok';
+      } catch (e) {
+        el.conexion.textContent = `error: ${e.message}`;
+        el.conexion.className = 'estado error';
+      }
+    }
+
+    function cambiarFiltro(fn) {
+      fn();
+      estado.pagina = 1;
+      refrescar();
+    }
+
+    el.modeloA.addEventListener('change', () => cambiarFiltro(() => {
+      sincronizarB(modelosDisponibles, el.modeloB.value);
+    }));
+    el.modeloB.addEventListener('change', () => cambiarFiltro(() => {}));
+    el.soloDif.addEventListener('change', () => cambiarFiltro(() => {}));
+    el.dia.addEventListener('change', () => cambiarFiltro(() => { estado.dia = el.dia.value; }));
+    el.porPagina.addEventListener('change', () => cambiarFiltro(() => {
+      estado.porPagina = parseInt(el.porPagina.value, 10);
+    }));
+    el.filtroHid.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('button');
+      if (!btn) return;
+      cambiarFiltro(() => {
+        estado.hidrofono = btn.dataset.valor;
+        el.filtroHid.querySelectorAll('button').forEach(b => b.classList.toggle('activo', b === btn));
+      });
+    });
+
+    function irA(pagina) {
+      estado.pagina = Math.min(Math.max(1, pagina), estado.totalPaginas);
+      refrescar();
+    }
+    el.primera.addEventListener('click', () => irA(1));
+    el.anterior.addEventListener('click', () => irA(estado.pagina - 1));
+    el.siguiente.addEventListener('click', () => irA(estado.pagina + 1));
+    el.ultima.addEventListener('click', () => irA(estado.totalPaginas));
+
+    /* --- reproducir ---
+
+       Copia deliberada de la cadena de audio del dashboard: los hidrofonos
+       graban muy bajo y el <audio> solo ATENUA, asi que hay que multiplicar la
+       senal por Web Audio. El limitador evita que al amplificar x8/x16 los
+       picos recorten y suenen a chasquido roto -- justo el sonido que aqui se
+       intenta distinguir. */
+    const GANANCIA_POR_DEFECTO = 4;
+    let ctxAudio = null, nodoGanancia = null;
+
+    function gananciaGuardada() {
+      const v = parseFloat(localStorage.getItem('monitor_ganancia'));
+      return Number.isFinite(v) && v > 0 ? v : GANANCIA_POR_DEFECTO;
+    }
+
+    function construirCadenaDeAudio() {
+      if (ctxAudio) return;   // createMediaElementSource solo admite una llamada
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      ctxAudio = new AC();
+      const fuente = ctxAudio.createMediaElementSource(el.audio);
+      nodoGanancia = ctxAudio.createGain();
+      nodoGanancia.gain.value = parseFloat(el.ganancia.value);
+
+      const limitador = ctxAudio.createDynamicsCompressor();
+      limitador.threshold.value = -3;
+      limitador.knee.value = 0;
+      limitador.ratio.value = 20;
+      limitador.attack.value = 0.002;
+      limitador.release.value = 0.1;
+
+      fuente.connect(nodoGanancia);
+      nodoGanancia.connect(limitador);
+      limitador.connect(ctxAudio.destination);
+    }
+
+    el.ganancia.value = String(gananciaGuardada());
+    el.ganancia.addEventListener('change', () => {
+      const v = parseFloat(el.ganancia.value);
+      localStorage.setItem('monitor_ganancia', v);
+      if (nodoGanancia) nodoGanancia.gain.value = v;
+    });
+
+    el.tbody.addEventListener('click', (ev) => {
+      const boton = ev.target.closest('button.acc-play');
+      if (!boton) return;
+      const nombre = boton.closest('tr').querySelector('.col-archivo');
+      el.repArchivo.textContent = nombre ? nombre.title || nombre.textContent : '';
+      el.reproductor.hidden = false;
+      // Por id, nunca por ruta: /api/audio solo acepta ids de filas que el
+      // propio sistema escribio.
+      el.audio.src = '/api/audio?id=' + encodeURIComponent(boton.dataset.id);
+      construirCadenaDeAudio();
+      if (ctxAudio && ctxAudio.state === 'suspended') ctxAudio.resume();
+      el.audio.play().catch(() => {
+        el.repArchivo.textContent = 'no se pudo reproducir este audio';
+      });
+    });
+
+    el.audio.addEventListener('error', () => {
+      el.repArchivo.textContent = 'no se pudo cargar el audio (revisa que el archivo siga en disco)';
+    });
+    el.repCerrar.addEventListener('click', () => {
+      el.audio.pause();
+      el.audio.removeAttribute('src');
+      el.audio.load();
+      el.reproductor.hidden = true;
+    });
+
+    (async () => {
+      try {
+        if (await cargarOpciones()) await refrescar();
+        else { el.conexion.textContent = 'sin datos'; el.conexion.className = 'estado'; }
+      } catch (e) {
+        explicarVacio(`No se pudo leer el archivo de comparaciones: ${escapar(e.message)}`);
+        el.conexion.textContent = `error: ${e.message}`;
+        el.conexion.className = 'estado error';
+      }
+    })();
+  </script>
+</body>
+</html>

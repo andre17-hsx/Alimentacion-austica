@@ -7,6 +7,7 @@ Uso:
     python backfill.py --dias 7                            # ultimos 7 dias
     python backfill.py --desde 2026-08-18 --simular        # no toca la BD
     python backfill.py --desde 2026-08-18 --raiz "C:/Audios/2026/agosto/18_08_2026"
+    python backfill.py --desde 2026-08-18 --modelo C:/modelos/candidato.keras --reprocesar
 
 --desde y --hasta son dias COMPLETOS e inclusivos: --hasta 2026-08-20 incluye
 todo el 20 hasta las 23:59:59. --dias N es un atajo para "las ultimas N*24
@@ -16,6 +17,11 @@ naturales": a las 15:00, --dias 1 empieza ayer a las 15:00.
 Es idempotente (UNIQUE KEY uq_ruta en la tabla): correrlo dos veces no duplica
 filas. Por defecto omite lo ya procesado; usa --reprocesar para recalcular, por
 ejemplo despues de cambiar de modelo.
+
+--modelo sirve justo para eso: cargar historico con un .keras distinto del de
+produccion. Sin el flag se usa MODEL_PATH (Monitor/.env), que es lo de siempre.
+Casi siempre querras acompanarlo de --reprocesar; si no, backfill omite todo lo
+que ya esta en la BD y no llega a evaluar nada con el modelo nuevo.
 
 Ojo con rangos grandes: el servidor tiene 4 nucleos compartidos con la VM de
 produccion y cada clip son 30s de audio. Mide primero con --simular.
@@ -78,11 +84,16 @@ def main():
                     help="atajo: ultimas N*24 horas. Se ignora si usas --desde/--hasta")
     ap.add_argument("--raiz", default=None,
                     help="procesar SOLO esta carpeta, ignorando AUDIO_ROOTS del .env")
+    ap.add_argument("--modelo", default=None,
+                    help="ruta de un .keras alterno (por defecto, MODEL_PATH del .env)")
     ap.add_argument("--reprocesar", action="store_true",
                     help="reprocesar tambien los que ya estan en la BD")
     ap.add_argument("--simular", action="store_true",
                     help="solo listar que se procesaria, sin cargar el modelo ni escribir")
     args = ap.parse_args()
+
+    if args.modelo and not os.path.isfile(args.modelo):
+        raise SystemExit(f"No existe el modelo en {args.modelo}")
 
     raices = [(None, args.raiz)] if args.raiz else AUDIO_ROOTS
     faltan = [r for _hid, r in raices if not os.path.isdir(r)]
@@ -163,7 +174,7 @@ def main():
         return
 
     print("Cargando modelo (tarda unos segundos)...")
-    clasificador = Clasificador()
+    clasificador = Clasificador(model_path=args.modelo)
     print(f"Modelo cargado: {clasificador.model_path}\n")
 
     total = len(candidatos)

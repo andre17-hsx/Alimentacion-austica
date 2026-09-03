@@ -102,6 +102,9 @@ header {
 
 h1 { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: .2px; }
 .sub { margin: 4px 0 0; color: var(--texto-tenue); font-size: 13px; }
+/* Enlace entre las dos pantallas (monitor <-> comparacion de modelos). */
+.volver { color: var(--texto-tenue); text-decoration: none; }
+.volver:hover { color: var(--texto); text-decoration: underline; }
 
 .estado { font-size: 12px; color: var(--texto-tenue); }
 .estado.ok::before { content: "\25CF"; color: var(--ok); margin-right: 5px; }
@@ -583,6 +586,10 @@ th.col-audio { text-align: right; }
   border-top: 1px solid var(--borde);
   background: var(--panel-alt);
 }
+/* `display: flex` gana sobre el `display: none` que el navegador aplica al
+   atributo [hidden], asi que el reproductor se veia vacio antes de pulsar
+   ningun play. Hay que anularlo explicitamente. */
+.reproductor[hidden] { display: none; }
 .rep-archivo {
   font-size: 12px;
   color: var(--texto-medio);
