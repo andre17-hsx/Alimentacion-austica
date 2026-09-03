@@ -11,7 +11,17 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 
 import tensorflow as tf
 
-from config import MODEL_OUT_DIR, SPLITS_DIR, EPOCHS, LEARNING_RATE, TF_MAX_CPU_THREADS
+from config import MODEL_OUT_DIR, SPLITS_DIR, EPOCHS, LEARNING_RATE, TF_MAX_CPU_THREADS, RANDOM_SEED
+
+# Semilla fija para que dos corridas con el mismo codigo y los mismos datos den
+# resultados comparables. Sin esto, la inicializacion de pesos y el Dropout
+# varian corrida a corrida, y una diferencia en las metricas (ej. accuracy
+# aireador 98.3% -> 97.3%) no se puede distinguir de un cambio real de codigo.
+# set_random_seed cubre Python random, numpy y TF de una sola vez.
+# reshuffle_each_iteration=True en dataset.py sigue barajando distinto cada
+# EPOCA (correcto, eso es lo que se quiere durante una misma corrida), pero
+# con la semilla fija la SECUENCIA de barajados es la misma entre corridas.
+tf.keras.utils.set_random_seed(RANDOM_SEED)
 
 # Debe fijarse ANTES de cualquier otra operacion de TensorFlow (dataset, modelo, etc.)
 if TF_MAX_CPU_THREADS:
