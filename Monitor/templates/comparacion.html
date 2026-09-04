@@ -122,19 +122,21 @@
             <tr>
               <th class="col-hora" rowspan="2">Hora</th>
               <th class="col-archivo" rowspan="2">Archivo</th>
-              <th class="grupo-modelo" colspan="2" id="cab-a"></th>
-              <th class="grupo-modelo" colspan="2" id="cab-b"></th>
+              <th class="grupo-modelo" colspan="3" id="cab-a"></th>
+              <th class="grupo-modelo" colspan="3" id="cab-b"></th>
               <th class="col-audio inicio-grupo" rowspan="2">Audio</th>
             </tr>
             <tr>
               <th class="col-clase inicio-grupo">Clasificacion</th>
               <th class="col-num">Eating</th>
+              <th class="col-num">Aireacion</th>
               <th class="col-clase inicio-grupo">Clasificacion</th>
               <th class="col-num">Eating</th>
+              <th class="col-num">Aireacion</th>
             </tr>
           </thead>
           <tbody id="tbody">
-            <tr class="vacio"><td colspan="7">Cargando...</td></tr>
+            <tr class="vacio"><td colspan="9">Cargando...</td></tr>
           </tbody>
         </table>
       </div>
@@ -289,7 +291,8 @@ python comparar_modelos.py --modelo C:/ruta/al/candidato.keras --nombre candidat
     function celdasModelo(m, primera) {
       const clase = primera ? ' inicio-grupo' : '';
       return `<td class="col-clase${clase}"><span class="badge b-${m.clasificacion}">${m.clasificacion}</span></td>` +
-             `<td class="col-num">${m.conf_eating.toFixed(1)} %</td>`;
+             `<td class="col-num">${m.conf_eating.toFixed(1)} %</td>` +
+             `<td class="col-num">${m.conf_aireacion.toFixed(1)} %</td>`;
     }
 
     function filaHTML(f) {
@@ -359,7 +362,7 @@ python comparar_modelos.py --modelo C:/ruta/al/candidato.keras --nombre candidat
       pintarResumen(d);
       el.tbody.innerHTML = d.filas.length
         ? d.filas.map(filaHTML).join('')
-        : `<tr class="vacio"><td colspan="7">${
+        : `<tr class="vacio"><td colspan="9">${
              d.n_clips === 0
                ? 'Ninguno de estos clips tiene prediccion de los dos modelos. Revisa el dia, el hidrofono, o corre comparar_modelos.py sobre este rango.'
                : (el.soloDif.checked
