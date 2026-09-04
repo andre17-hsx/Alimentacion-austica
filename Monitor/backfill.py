@@ -3,16 +3,16 @@ Carga el historico: clasifica los audios de un rango de fechas.
 
 Uso:
     python backfill.py --desde 2026-08-18 --hasta 2026-08-20
+    python backfill.py --dia 2026-08-18                    # un solo dia
     python backfill.py --desde 2026-08-18                  # de ese dia a hoy
     python backfill.py --dias 7                            # ultimos 7 dias
     python backfill.py --desde 2026-08-18 --simular        # no toca la BD
-    python backfill.py --desde 2026-08-18 --raiz "C:/Audios/2026/agosto/18_08_2026"
+    python backfill.py --dia 2026-08-18 --raiz "C:/Audios/2026/agosto/18_08_2026"
     python backfill.py --desde 2026-08-18 --modelo C:/modelos/candidato.keras --reprocesar
 
---desde y --hasta son dias COMPLETOS e inclusivos: --hasta 2026-08-20 incluye
-todo el 20 hasta las 23:59:59. --dias N es un atajo para "las ultimas N*24
-horas contadas desde ahora mismo", que no es lo mismo que "los ultimos N dias
-naturales": a las 15:00, --dias 1 empieza ayer a las 15:00.
+Las reglas del rango (dias completos e inclusivos, precedencia entre --dia,
+--desde/--hasta y --dias) viven en rangos.py, compartidas con
+comparar_modelos.py para que los dos scripts entiendan lo mismo.
 
 Es idempotente (UNIQUE KEY uq_ruta en la tabla): correrlo dos veces no duplica
 filas. Por defecto omite lo ya procesado; usa --reprocesar para recalcular, por
@@ -35,10 +35,10 @@ de progreso. Si solo quieres un dia concreto y sabes su carpeta, pasarla con
 import argparse
 import os
 import time
-from datetime import datetime, timedelta
 
 import db
 import filenames
+import rangos
 from escaner import listar_audios, procesar_archivo
 from monitor_config import AUDIO_ROOTS
 from predict import Clasificador
@@ -46,42 +46,10 @@ from predict import Clasificador
 AVISO_CADA = 20000   # archivos revisados entre avisos de progreso
 
 
-def _dia(texto, nombre):
-    try:
-        return datetime.strptime(texto, "%Y-%m-%d")
-    except ValueError:
-        raise SystemExit(f"--{nombre} debe tener el formato YYYY-MM-DD (recibido: {texto!r})")
-
-
-def resolver_rango(args):
-    """Devuelve (desde, hasta, descripcion) a partir de los argumentos.
-
-    --desde/--hasta mandan sobre --dias. Ambos son dias completos: `hasta` se
-    lleva al final del dia indicado para que el rango sea inclusivo, que es lo
-    que espera cualquiera que escriba dos fechas."""
-    if args.desde or args.hasta:
-        desde = _dia(args.desde, "desde") if args.desde else datetime.min
-        hasta = (_dia(args.hasta, "hasta") + timedelta(days=1)) if args.hasta else datetime.max
-        if desde >= hasta:
-            raise SystemExit(f"El rango esta al reves: --desde {args.desde} no puede ser "
-                             f"posterior a --hasta {args.hasta}")
-        desc = (f"{desde:%Y-%m-%d} 00:00:00  ->  "
-                + (f"{hasta - timedelta(seconds=1):%Y-%m-%d %H:%M:%S}"
-                   if args.hasta else "sin limite"))
-        return desde, hasta, desc
-
-    desde = datetime.now() - timedelta(days=args.dias)
-    return desde, datetime.max, (f"{desde:%Y-%m-%d %H:%M:%S}  ->  ahora "
-                                 f"(ultimas {args.dias * 24} horas)")
-
-
 def main():
     ap = argparse.ArgumentParser(
         description="Clasifica los audios de un rango de fechas.")
-    ap.add_argument("--desde", help="primer dia a procesar, YYYY-MM-DD (incluido)")
-    ap.add_argument("--hasta", help="ultimo dia a procesar, YYYY-MM-DD (incluido)")
-    ap.add_argument("--dias", type=int, default=7,
-                    help="atajo: ultimas N*24 horas. Se ignora si usas --desde/--hasta")
+    rangos.agregar_argumentos(ap, con_dias=7)
     ap.add_argument("--raiz", default=None,
                     help="procesar SOLO esta carpeta, ignorando AUDIO_ROOTS del .env")
     ap.add_argument("--modelo", default=None,
@@ -101,7 +69,7 @@ def main():
         raise SystemExit("No existen estas carpetas de audios:\n  " + "\n  ".join(faltan) +
                          "\nRevisa AUDIO_ROOT / AUDIO_ROOTS en Monitor/.env")
 
-    desde, hasta, descripcion = resolver_rango(args)
+    desde, hasta, descripcion = rangos.desde_args(args)
     for hid, r in raices:
         print(f"Raiz:   {r}" + (f"   (hidrofono {hid})" if hid else ""))
     print(f"Rango:  {descripcion}")

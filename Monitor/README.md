@@ -249,6 +249,7 @@ El servidor tiene 4 núcleos compartidos con la VM de producción. Por eso:
 | Archivo | Qué hace |
 |---|---|
 | `monitor_config.py` | configuración; lee `.env` |
+| `rangos.py` | rangos de fechas de los scripts (`--dia`, `--desde/--hasta`, `--dias`) |
 | `filenames.py` | nombre de archivo → hidrófono + hora de grabación |
 | `predict.py` | carga el modelo y clasifica un WAV |
 | `clasificacion.py` | dos probabilidades → etiqueta de 4 clases |
@@ -260,6 +261,8 @@ El servidor tiene 4 núcleos compartidos con la VM de producción. Por eso:
 | `comparaciones.py` | almacén CSV de las predicciones de varios modelos |
 | `comparar_modelos.py` | evalúa un modelo sobre clips ya registrados, para compararlo |
 | `app.py` | dashboard web |
+| `static/comun.js` | reproductor, paginación y utilidades que comparten las dos pantallas |
+| `templates/_reproductor.html`, `_paginacion.html` | parciales compartidos por las dos pantallas |
 | `schema.sql` | esquema de la base |
 | `tests/` | suite de pytest (no toca MySQL ni TensorFlow) |
 
@@ -267,6 +270,36 @@ El servidor tiene 4 núcleos compartidos con la VM de producción. Por eso:
 > módulos de `../Modelo/` hacen `from config import ...` esperando *su* configuración de
 > entrenamiento; un `config.py` aquí les llegaría primero por `sys.path` y rompería la
 > extracción de features.
+
+---
+
+## Saber si el sistema está vivo (`/api/salud`)
+
+```bash
+curl -i http://localhost:8050/api/salud
+```
+
+Hasta ahora, la única señal de que el watcher se había caído era un hueco en la línea de
+tiempo — indistinguible de "no hubo grabaciones". Este endpoint da algo concreto a lo que
+apuntar un monitor o una tarea programada.
+
+El **código HTTP** es la respuesta corta:
+
+| Código | Significa |
+|---|---|
+| `200` | los dos hidrófonos tienen detecciones recientes |
+| `503` | alguno atrasado o sin datos, o MySQL no responde |
+
+El cuerpo trae el detalle **por hidrófono** (última grabación, atraso en segundos, clips y
+errores en la ventana). Es por hidrófono a propósito: con un único máximo global, el
+sistema sigue pareciendo sano mientras uno de los dos equipos lleva horas mudo.
+
+El umbral es `SALUD_MAX_ATRASO_S` del `.env` (10 min por defecto), holgado frente al ritmo
+real para que un pico de CPU no dispare una alarma. **Ojo** si algún día la grabación deja
+de ser 24/7: en una parada nocturna programada daría `atrasado` toda la noche.
+
+No comprueba el watcher directamente, sino que **estén entrando filas** — un watcher vivo
+que no escribe nada es igual de inútil que uno muerto.
 
 ---
 

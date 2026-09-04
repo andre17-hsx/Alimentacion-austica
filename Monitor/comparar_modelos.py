@@ -29,39 +29,13 @@ no necesita ser en tiempo real.
 import argparse
 import os
 import time
-from datetime import datetime, timedelta
 
 import comparaciones
 import db
+import rangos
 from clasificacion import clasificar
 from monitor_config import HIDROFONOS
 from predict import Clasificador, ErrorDeAudio
-
-
-def _dia(texto, nombre):
-    try:
-        return datetime.strptime(texto, "%Y-%m-%d")
-    except ValueError:
-        raise SystemExit(f"--{nombre} debe tener el formato YYYY-MM-DD (recibido: {texto!r})")
-
-
-def resolver_rango(args):
-    """(desde, hasta, descripcion). --dia es el atajo para un solo dia completo.
-
-    `hasta` se lleva al final del dia indicado, igual que en backfill.py: quien
-    escribe dos fechas espera que ambas esten incluidas."""
-    if args.dia:
-        desde = _dia(args.dia, "dia")
-        return desde, desde + timedelta(days=1), f"{desde:%Y-%m-%d} (dia completo)"
-
-    desde = _dia(args.desde, "desde") if args.desde else datetime.min
-    hasta = (_dia(args.hasta, "hasta") + timedelta(days=1)) if args.hasta else datetime.max
-    if desde >= hasta:
-        raise SystemExit(f"El rango esta al reves: --desde {args.desde} no puede ser "
-                         f"posterior a --hasta {args.hasta}")
-    desc = ((f"{desde:%Y-%m-%d}" if args.desde else "desde el principio") + "  ->  " +
-            (f"{args.hasta}" if args.hasta else "sin limite"))
-    return desde, hasta, desc
 
 
 def nombre_del_modelo(ruta, explicito):
@@ -83,9 +57,7 @@ def main():
     ap.add_argument("--modelo", required=True, help="ruta del .keras a evaluar")
     ap.add_argument("--nombre", default=None,
                     help="como llamarlo en la pantalla (por defecto, el nombre del archivo)")
-    ap.add_argument("--dia", help="un solo dia, YYYY-MM-DD")
-    ap.add_argument("--desde", help="primer dia, YYYY-MM-DD (incluido)")
-    ap.add_argument("--hasta", help="ultimo dia, YYYY-MM-DD (incluido)")
+    rangos.agregar_argumentos(ap)
     ap.add_argument("--hidrofono", choices=HIDROFONOS, default=None,
                     help="limitar a un hidrofono (por defecto, los dos)")
     ap.add_argument("--limite", type=int, default=None,
@@ -100,7 +72,7 @@ def main():
         raise SystemExit(f"No existe el modelo en {args.modelo}")
 
     modelo = nombre_del_modelo(args.modelo, args.nombre)
-    desde, hasta, descripcion = resolver_rango(args)
+    desde, hasta, descripcion = rangos.desde_args(args)
 
     print(f"Modelo:    {args.modelo}")
     print(f"Se guarda como: {modelo}")

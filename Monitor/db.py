@@ -262,6 +262,30 @@ def resumen(hidrofono=None, desde=None, hasta=None):
             return {r["clasificacion"]: r["n"] for r in cur.fetchall()}
 
 
+def estado_por_hidrofono(desde):
+    """Ultima actividad de cada hidrofono desde `desde`. Lo usa /api/salud.
+
+    Se devuelve POR HIDROFONO y no un unico maximo global a proposito: con dos
+    equipos, un maximo global sigue pareciendo sano mientras uno de los dos
+    lleva horas mudo -- que es justo el fallo que esta consulta tiene que
+    detectar.
+
+    Se acota con `desde` para que use idx_hid_hora en vez de recorrer la tabla
+    entera, que crece indefinidamente."""
+    sql = (
+        "SELECT hidrofono, "
+        "       MAX(hora_grabacion) AS ultima_grabacion, "
+        "       MAX(hora_procesado) AS ultimo_procesado, "
+        "       COUNT(*) AS n, "
+        "       SUM(estado <> 'ok') AS n_error "
+        "FROM detecciones WHERE hora_grabacion >= %s GROUP BY hidrofono"
+    )
+    with conexion() as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, (desde,))
+            return cur.fetchall()
+
+
 def fechas_disponibles(limite=90):
     """Dias que tienen al menos una deteccion, para poblar el selector de fecha."""
     with conexion() as conn:

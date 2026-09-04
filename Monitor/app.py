@@ -20,7 +20,7 @@ from monitor_config import (
     DASHBOARD_HOST, DASHBOARD_PORT, DASHBOARD_REFRESH_S, DASHBOARD_MAX_FILAS,
     DASHBOARD_POR_PAGINA, DASHBOARD_OPCIONES_PAGINA, HIDROFONOS,
     CLIP_DURACION_S, UMBRAL_EATING, AUDIO_ROOTS, AUDIO_EXTENSIONS,
-    GRAFICO_MAX_CLIPS, COMPARACION_MAX_FILAS,
+    GRAFICO_MAX_CLIPS, COMPARACION_MAX_FILAS, SALUD_MAX_ATRASO_S,
 )
 
 app = Flask(__name__)
@@ -237,6 +237,89 @@ def api_audio():
         return jsonify({"error": "el archivo ya no esta en el disco"}), 404
 
     return send_file(ruta, mimetype="audio/wav", conditional=True)
+
+
+def _diagnostico(filas, ahora, max_atraso_s):
+    """(estado_global, [detalle por hidrofono]) a partir de lo que hay en la BD.
+
+    Separado del endpoint para poder testearlo sin MySQL ni reloj real: la
+    logica interesante es esta, no el jsonify.
+
+    Un hidrofono SIN NINGUNA fila en la ventana consultada tambien es un fallo
+    ("sin_datos"), no un hueco que se pueda ignorar. Si solo se mirara el
+    atraso de los que si aparecen, un equipo apagado hace tres dias no saldria
+    en el informe -- desapareceria de el, que es lo contrario de avisar."""
+    por_hid = {f["hidrofono"]: f for f in filas}
+    detalle, sanos = [], True
+
+    for hid in HIDROFONOS:
+        f = por_hid.get(hid)
+        if not f or not f["ultima_grabacion"]:
+            detalle.append({"hidrofono": hid, "estado": "sin_datos",
+                            "ultima_grabacion": None, "atraso_s": None,
+                            "clips": 0, "errores": 0})
+            sanos = False
+            continue
+
+        atraso = int((ahora - f["ultima_grabacion"]).total_seconds())
+        ok = atraso <= max_atraso_s
+        sanos = sanos and ok
+        detalle.append({
+            "hidrofono": hid,
+            "estado": "ok" if ok else "atrasado",
+            "ultima_grabacion": f["ultima_grabacion"].isoformat(),
+            "ultimo_procesado": f["ultimo_procesado"].isoformat() if f["ultimo_procesado"] else None,
+            # Negativo si el reloj del servidor va por detras de la hora del
+            # nombre del archivo. Se deja tal cual en vez de recortarlo a 0:
+            # un desfase de relojes es un problema real que conviene ver.
+            "atraso_s": atraso,
+            "clips": int(f["n"]),
+            "errores": int(f["n_error"] or 0),
+        })
+
+    return ("ok" if sanos else "atrasado"), detalle
+
+
+@app.route("/api/salud")
+def api_salud():
+    """Estado del sistema, para poder vigilarlo desde fuera.
+
+    Existe porque hasta ahora la unica forma de saber que el watcher se habia
+    caido era abrir el dashboard y notar un hueco en la linea de tiempo -- que
+    es indistinguible de "no hubo grabaciones". Esto da algo concreto a lo que
+    apuntar un monitor o una tarea programada.
+
+    El CODIGO HTTP es la respuesta corta, para que sirva a un monitor tonto que
+    solo mira si hay 200:
+
+        200  todos los hidrofonos con detecciones recientes
+        503  alguno atrasado o sin datos, o MySQL no responde
+
+    El cuerpo trae el detalle por hidrofono para el diagnostico. NO carga
+    TensorFlow ni comprueba el watcher directamente: se infiere de que esten
+    entrando filas, que es lo que de verdad importa -- un watcher vivo que no
+    escribe nada es igual de inutil que uno muerto."""
+    ahora = datetime.now()
+    # Ventana de consulta generosa frente al umbral, para poder informar del
+    # atraso real de un hidrofono que lleva horas mudo en vez de solo decir
+    # "sin datos".
+    ventana = max(timedelta(days=1), timedelta(seconds=SALUD_MAX_ATRASO_S * 10))
+
+    try:
+        filas = db.estado_por_hidrofono(ahora - ventana)
+    except Exception as e:
+        return jsonify({"estado": "sin_bd", "error": str(e),
+                        "hidrofonos": []}), 503
+
+    estado, detalle = _diagnostico(filas, ahora, SALUD_MAX_ATRASO_S)
+    cuerpo = {
+        "estado": estado,
+        "ahora": ahora.isoformat(),
+        "max_atraso_s": SALUD_MAX_ATRASO_S,
+        "ventana_consultada_h": round(ventana.total_seconds() / 3600, 1),
+        "hidrofonos": detalle,
+    }
+    return jsonify(cuerpo), (200 if estado == "ok" else 503)
 
 
 @app.route("/api/fechas")

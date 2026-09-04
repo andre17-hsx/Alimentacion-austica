@@ -1,0 +1,26 @@
+{# Barra de reproduccion, compartida por el dashboard y /comparacion.
+
+   Un unico reproductor para toda la tabla: dos audios sonando a la vez no
+   tiene sentido, y asi no hay un <audio> por fila cargando datos.
+
+   Esta SIEMPRE visible y anclada al fondo de la ventana (position: fixed, ver
+   .reproductor en style.css). Antes aparecia al pulsar play y se iba al
+   cerrarla, lo que obligaba a buscarla con la vista cada vez y, con la tabla
+   desplazada, la dejaba fuera de pantalla mientras sonaba.
+
+   La logica va en static/comun.js (Monitor.crearReproductor). #}
+<div class="reproductor" id="reproductor">
+  <span class="rep-archivo rep-vacio" id="rep-archivo">Pulsa &#9654; en una fila para escuchar el clip</span>
+  <audio id="audio" controls preload="none"></audio>
+  <label class="rep-ganancia" title="Amplifica la senal; el control de volumen del reproductor no pasa del 100 % del archivo">
+    Volumen
+    <select id="ganancia">
+      {# El limitador de la cadena de Web Audio es lo que hace usables x16 y
+         x32 sin que los picos recorten y suenen a chasquido roto. #}
+      {% for x in [1, 2, 4, 8, 16, 32] %}
+      <option value="{{ x }}">x{{ x }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="button" id="rep-cerrar" title="Vaciar el reproductor">&times;</button>
+</div>

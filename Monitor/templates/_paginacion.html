@@ -1,0 +1,17 @@
+{# Paginacion, compartida por el dashboard y /comparacion.
+
+   Los dos endpoints devuelven los mismos campos (pagina, total_paginas, total,
+   desde_fila, hasta_fila), que es lo que permite que el mismo markup y el
+   mismo JS sirvan para ambos.
+
+   La logica va en static/comun.js (Monitor.crearPaginacion). #}
+<nav class="paginacion">
+  <span id="rango" class="rango"></span>
+  <div class="botones">
+    <button type="button" id="primera" title="Primera pagina">&laquo;</button>
+    <button type="button" id="anterior">Anterior</button>
+    <span id="indicador" class="indicador"></span>
+    <button type="button" id="siguiente">Siguiente</button>
+    <button type="button" id="ultima" title="Ultima pagina">&raquo;</button>
+  </div>
+</nav>

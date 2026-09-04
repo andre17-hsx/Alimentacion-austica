@@ -179,6 +179,19 @@ DASHBOARD_MAX_FILAS = _env_int("DASHBOARD_MAX_FILAS", 500)
 #   GROUP BY hora_grabacion, hidrofono HAVING n > 1 LIMIT 10;
 GRAFICO_MAX_CLIPS = _env_int("GRAFICO_MAX_CLIPS", 20000)
 
+# --- Salud del sistema ---
+# Cuanto puede pasar sin una deteccion nueva antes de considerar que algo va
+# mal (segundos). Lo consulta /api/salud.
+#
+# El valor por defecto (10 min) es holgado a proposito frente al ritmo real
+# (un clip de 30s cada INTERVALO_POLLING_S): un pico de CPU o una pasada lenta
+# del watcher no deben disparar una alarma. Lo que si detecta es que el watcher
+# murio, que la carpeta de audios dejo de llenarse o que MySQL no responde.
+#
+# OJO si algun dia la grabacion deja de ser 24/7: en una parada programada
+# nocturna este umbral daria "atrasado" toda la noche sin que pase nada malo.
+SALUD_MAX_ATRASO_S = _env_int("SALUD_MAX_ATRASO_S", 600)
+
 # --- MySQL ---
 MYSQL = {
     "host": _env("MYSQL_HOST", "localhost"),

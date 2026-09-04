@@ -90,42 +90,11 @@
       </table>
     </div>
 
-    <!-- Un unico reproductor para toda la tabla: dos audios sonando a la vez
-         no tiene sentido, y asi no hay un <audio> por fila cargando datos.
-
-         Esta SIEMPRE visible y pegado al fondo de la ventana (position:
-         sticky). Antes aparecia al pulsar play y se iba al cerrarlo, lo que
-         obligaba a buscarlo con la vista cada vez y, con la tabla desplazada,
-         lo dejaba fuera de pantalla mientras sonaba. -->
-    <div class="reproductor" id="reproductor">
-      <span class="rep-archivo rep-vacio" id="rep-archivo">Pulsa &#9654; en una fila para escuchar el clip</span>
-      <audio id="audio" controls preload="none"></audio>
-      <label class="rep-ganancia" title="Amplifica la senal; el control de volumen del reproductor no pasa del 100 % del archivo">
-        Volumen
-        <select id="ganancia">
-          <option value="1">x1</option>
-          <option value="2">x2</option>
-          <option value="4">x4</option>
-          <option value="8">x8</option>
-          <option value="16">x16</option>
-          <option value="32">x32</option>
-        </select>
-      </label>
-      <button type="button" id="rep-cerrar" title="Vaciar el reproductor">&times;</button>
-    </div>
-
-    <nav class="paginacion">
-      <span id="rango" class="rango"></span>
-      <div class="botones">
-        <button type="button" id="primera" title="Primera pagina">&laquo;</button>
-        <button type="button" id="anterior">Anterior</button>
-        <span id="indicador" class="indicador"></span>
-        <button type="button" id="siguiente">Siguiente</button>
-        <button type="button" id="ultima" title="Ultima pagina">&raquo;</button>
-      </div>
-    </nav>
+    {% include "_reproductor.html" %}
+    {% include "_paginacion.html" %}
   </main>
 
+  <script src="{{ url_for('static', filename='comun.js') }}"></script>
   <script>
     const REFRESH_MS = {{ refresh_s }} * 1000;
 
@@ -152,19 +121,16 @@
       tip: document.getElementById('tip'),
       graficoRango: document.getElementById('grafico-rango'),
       graficoForma: document.getElementById('grafico-forma'),
-      audio: document.getElementById('audio'),
-      reproductor: document.getElementById('reproductor'),
-      repArchivo: document.getElementById('rep-archivo'),
-      repCerrar: document.getElementById('rep-cerrar'),
-      ganancia: document.getElementById('ganancia'),
       conexion: document.getElementById('estado-conexion'),
-      rango: document.getElementById('rango'),
-      indicador: document.getElementById('indicador'),
-      primera: document.getElementById('primera'),
-      anterior: document.getElementById('anterior'),
-      siguiente: document.getElementById('siguiente'),
-      ultima: document.getElementById('ultima'),
     };
+
+    // Piezas compartidas con /comparacion (static/comun.js).
+    const escapar = Monitor.escapar;
+    const intervalo = Monitor.crearIntervalo({{ duracion_clip_s }});
+    const reproductor = Monitor.crearReproductor();
+    const paginacion = Monitor.crearPaginacion({
+      onIr: p => { estado.pagina = p; refrescar(); },
+    });
 
     /* ---------------- linea de tiempo ----------------
 
@@ -647,92 +613,22 @@
       if (fila) seleccionar(fila.dataset.archivo, 'tabla');
     });
 
-    /* --- reproducir --- */
+    /* --- reproducir ---
 
-    /* --- amplificacion ---
-
-       Los hidrofonos graban muy bajo y el control de volumen del <audio> solo
-       ATENUA: su maximo es el 100 % de lo que trae el archivo. Para subir por
-       encima hay que meter la senal por Web Audio y multiplicarla.
-
-       La cadena es: audio -> ganancia -> limitador -> altavoces.
-
-       El limitador esta porque multiplicar por 8 o 16 saca los picos fuera de
-       rango, y un pico recortado a lo bruto suena a chasquido roto -- justo el
-       tipo de sonido que aqui se esta tratando de identificar. Actua solo en
-       los picos (umbral -3 dB), asi que el resto del clip se oye tal cual. */
-    const GANANCIA_POR_DEFECTO = 4;
-    let ctxAudio = null, nodoGanancia = null;
-
-    function gananciaGuardada() {
-      const v = parseFloat(localStorage.getItem('monitor_ganancia'));
-      return Number.isFinite(v) && v > 0 ? v : GANANCIA_POR_DEFECTO;
-    }
-
-    function construirCadenaDeAudio() {
-      // createMediaElementSource solo puede llamarse UNA vez por elemento, de
-      // ahi que la cadena se monte una sola vez y se reutilice.
-      if (ctxAudio) return;
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;   // navegador sin Web Audio: se oye al volumen original
-      ctxAudio = new AC();
-      const fuente = ctxAudio.createMediaElementSource(el.audio);
-      nodoGanancia = ctxAudio.createGain();
-      nodoGanancia.gain.value = parseFloat(el.ganancia.value);
-
-      const limitador = ctxAudio.createDynamicsCompressor();
-      limitador.threshold.value = -3;
-      limitador.knee.value = 0;
-      limitador.ratio.value = 20;
-      limitador.attack.value = 0.002;
-      limitador.release.value = 0.1;
-
-      fuente.connect(nodoGanancia);
-      nodoGanancia.connect(limitador);
-      limitador.connect(ctxAudio.destination);
-    }
-
-    el.ganancia.value = String(gananciaGuardada());
-    el.ganancia.addEventListener('change', () => {
-      const v = parseFloat(el.ganancia.value);
-      localStorage.setItem('monitor_ganancia', v);
-      if (nodoGanancia) nodoGanancia.gain.value = v;   // aplica en caliente
-    });
-
+       La cadena de audio (ganancia + limitador) vive en static/comun.js: los
+       hidrofonos graban muy bajo y el <audio> solo ATENUA, asi que hay que
+       multiplicar la senal por Web Audio. Aqui queda unicamente lo propio del
+       dashboard: que reproducir tambien seleccione el clip. */
     function reproducir(boton) {
       const fila = boton.closest('tr');
       // El title de la celda de hora lleva el nombre completo del archivo; la
       // celda solo muestra el intervalo.
       const celda = fila.querySelector('.col-hora');
-      el.repArchivo.textContent = celda ? celda.title || celda.textContent : '';
-      el.repArchivo.classList.remove('rep-vacio');
-      // Se pide por id, nunca por ruta: el servidor resuelve el archivo desde
-      // la BD (ver /api/audio). El navegador no sabe donde vive el wav.
-      el.audio.src = '/api/audio?id=' + encodeURIComponent(boton.dataset.id);
-      // La cadena se monta aqui y no al cargar la pagina: los navegadores solo
-      // dejan crear un AudioContext a partir de un gesto del usuario.
-      construirCadenaDeAudio();
-      if (ctxAudio && ctxAudio.state === 'suspended') ctxAudio.resume();
-      el.audio.play().catch(() => {
-        el.repArchivo.textContent = 'no se pudo reproducir este audio';
-      });
+      reproductor.cargar(boton.dataset.id, celda ? celda.title || celda.textContent : '');
       // Reproducir tambien selecciona: asi se ve cual es el clip que suena, en
       // la tabla y en el grafico, sin tener que pulsar dos veces.
       seleccionar(fila.dataset.archivo, 'tabla', true);
     }
-
-    el.audio.addEventListener('error', () => {
-      el.repArchivo.textContent = 'no se pudo cargar el audio (revisa que el archivo siga en disco)';
-    });
-    // Vacia el reproductor, pero NO lo oculta: la barra es fija y desaparecerla
-    // dejaria un hueco que salta cada vez que se pulsa.
-    el.repCerrar.addEventListener('click', () => {
-      el.audio.pause();
-      el.audio.removeAttribute('src');
-      el.audio.load();          // corta la descarga en curso
-      el.repArchivo.textContent = 'Pulsa ▶ en una fila para escuchar el clip';
-      el.repArchivo.classList.add('rep-vacio');
-    });
 
     /* --- copiar la ruta --- */
 
@@ -795,17 +691,6 @@
       temporizador = setTimeout(dibujarGrafico, 120);
     }).observe(el.lienzo);
 
-    /* Los nombres de archivo y las rutas salen del disco, no de un formulario,
-       asi que hoy no pueden traer comillas (Windows no las admite en un nombre
-       de archivo). Aun asi se escapan al meterlos en HTML: la plantilla de
-       /comparacion ya lo hacia y esta no, y esa asimetria entre dos pantallas
-       hermanas es justo lo que hace que alguien copie el patron sin escapar el
-       dia que la fuente si sea manipulable. */
-    function escapar(s) {
-      return String(s).replace(/[&<>"']/g, c => (
-        { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    }
-
     /* Dos acciones por fila. data-ruta lleva la ruta solo para copiarla; para
        reproducir se manda data-id, porque el servidor no acepta rutas. */
     function accionesHTML(f) {
@@ -813,29 +698,6 @@
                       title="Escuchar este clip">&#9654;</button>` +
              `<button type="button" class="acc acc-copiar" data-ruta="${escapar(f.ruta)}"
                       title="Copiar la ruta del archivo">&#128203;</button>`;
-    }
-
-    /* La columna Hora muestra el INTERVALO del clip (inicio – fin), no el
-       nombre del archivo: el nombre es largo, no aporta nada que no este ya en
-       la fila y obligaba a truncarlo con puntos suspensivos en cuanto la
-       pantalla se estrechaba. El nombre completo sigue disponible en el
-       tooltip (title) y es lo que se copia con el boton de la ruta. */
-    const RANGO_REGEX =
-      /\d{4}[ _\-]+(\d{2})[_\-](\d{2})[_\-](\d{2})\s*-\s*(\d{2})[_\-](\d{2})[_\-](\d{2})/;
-
-    function intervalo(f) {
-      // Se prefiere el fin que trae el propio nombre: es la hora real de corte
-      // del clip. Solo si el nombre no sigue la convencion se estima sumando la
-      // duracion nominal, que puede no coincidir con el ultimo clip de una
-      // sesion.
-      const m = RANGO_REGEX.exec(f.archivo);
-      if (m) return `${m[1]}:${m[2]}:${m[3]} – ${m[4]}:${m[5]}:${m[6]}`;
-      const p = /^(\d{2}):(\d{2}):(\d{2})$/.exec(f.hora || '');
-      if (!p) return f.hora || '';
-      const fin = new Date(0);
-      fin.setHours(+p[1], +p[2], +p[3] + DURACION_CLIP_S);
-      const dd = n => String(n).padStart(2, '0');
-      return `${f.hora} – ${dd(fin.getHours())}:${dd(fin.getMinutes())}:${dd(fin.getSeconds())}`;
     }
 
     function filaHTML(f) {
@@ -862,23 +724,6 @@
       </tr>`;
     }
 
-    function pintarPaginacion(d) {
-      estado.pagina = d.pagina;
-      estado.totalPaginas = d.total_paginas;
-
-      el.rango.textContent = d.total
-        ? `${d.desde_fila}–${d.hasta_fila} de ${d.total}`
-        : 'sin resultados';
-      el.indicador.textContent = `Pagina ${d.pagina} de ${d.total_paginas}`;
-
-      const enPrimera = d.pagina <= 1;
-      const enUltima = d.pagina >= d.total_paginas;
-      el.primera.disabled = enPrimera;
-      el.anterior.disabled = enPrimera;
-      el.siguiente.disabled = enUltima;
-      el.ultima.disabled = enUltima;
-    }
-
     async function cargar() {
       const params = new URLSearchParams({
         hidrofono: estado.hidrofono,
@@ -898,7 +743,8 @@
       el.tbody.innerHTML = d.filas.length
         ? d.filas.map(filaHTML).join('')
         : '<tr class="vacio"><td colspan="5">Sin detecciones para este filtro.</td></tr>';
-      pintarPaginacion(d);
+      estado.pagina = d.pagina;
+      paginacion.pintar(d);
     }
 
     /* --- seleccion cruzada entre grafico y tabla ---
@@ -1004,15 +850,6 @@
     el.porPagina.addEventListener('change', () => cambiarFiltro(() => {
       estado.porPagina = parseInt(el.porPagina.value, 10);
     }));
-
-    function irA(pagina) {
-      estado.pagina = Math.min(Math.max(1, pagina), estado.totalPaginas);
-      refrescar();
-    }
-    el.primera.addEventListener('click', () => irA(1));
-    el.anterior.addEventListener('click', () => irA(estado.pagina - 1));
-    el.siguiente.addEventListener('click', () => irA(estado.pagina + 1));
-    el.ultima.addEventListener('click', () => irA(estado.totalPaginas));
 
     refrescar();
     setInterval(refrescar, REFRESH_MS);
