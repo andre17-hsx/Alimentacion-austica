@@ -795,12 +795,23 @@
       temporizador = setTimeout(dibujarGrafico, 120);
     }).observe(el.lienzo);
 
+    /* Los nombres de archivo y las rutas salen del disco, no de un formulario,
+       asi que hoy no pueden traer comillas (Windows no las admite en un nombre
+       de archivo). Aun asi se escapan al meterlos en HTML: la plantilla de
+       /comparacion ya lo hacia y esta no, y esa asimetria entre dos pantallas
+       hermanas es justo lo que hace que alguien copie el patron sin escapar el
+       dia que la fuente si sea manipulable. */
+    function escapar(s) {
+      return String(s).replace(/[&<>"']/g, c => (
+        { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
     /* Dos acciones por fila. data-ruta lleva la ruta solo para copiarla; para
        reproducir se manda data-id, porque el servidor no acepta rutas. */
     function accionesHTML(f) {
       return `<button type="button" class="acc acc-play" data-id="${f.id}"
                       title="Escuchar este clip">&#9654;</button>` +
-             `<button type="button" class="acc acc-copiar" data-ruta="${f.ruta}"
+             `<button type="button" class="acc acc-copiar" data-ruta="${escapar(f.ruta)}"
                       title="Copiar la ruta del archivo">&#128203;</button>`;
     }
 
@@ -831,15 +842,18 @@
       // data-archivo es el enlace entre la tabla y el grafico: el nombre de
       // archivo identifica al clip de forma unica (lleva hidrofono y hora).
       const sel = f.archivo === estado.seleccion ? ' seleccionada' : '';
-      const hora = `<td class="col-hora" title="${f.archivo}">${intervalo(f)}</td>`;
+      const arch = escapar(f.archivo);
+      const hora = `<td class="col-hora" title="${arch}">${intervalo(f)}</td>`;
       if (f.estado === 'error') {
-        return `<tr class="fila-error${sel}" data-archivo="${f.archivo}">
+        // detalle_error viene de la excepcion de audio_io, que incluye la ruta:
+        // tambien se escapa.
+        return `<tr class="fila-error${sel}" data-archivo="${arch}">
           ${hora}
-          <td colspan="3" class="err">no se pudo leer el audio${f.detalle_error ? ': ' + f.detalle_error : ''}</td>
+          <td colspan="3" class="err">no se pudo leer el audio${f.detalle_error ? ': ' + escapar(f.detalle_error) : ''}</td>
           <td class="col-audio">${accionesHTML(f)}</td>
         </tr>`;
       }
-      return `<tr class="${sel.trim()}" data-archivo="${f.archivo}">
+      return `<tr class="${sel.trim()}" data-archivo="${arch}">
         ${hora}
         <td class="col-num">${f.conf_eating.toFixed(1)} %</td>
         <td class="col-num">${f.conf_aireacion.toFixed(1)} %</td>

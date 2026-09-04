@@ -1,0 +1,12 @@
+# Solo para correr la suite de tests (Monitor/tests).
+#
+# Va aparte de requirements.txt a proposito: el servidor de produccion no
+# necesita pytest instalado, y ahi cada dependencia extra es una molestia mas
+# en un entorno de TensorFlow que ya cuesta mantener sano.
+#
+#   pip install -r requirements.txt -r requirements-dev.txt
+#   python -m pytest tests
+#
+# Los tests NO tocan MySQL ni cargan TensorFlow, asi que basta con esto mas
+# Flask y PyMySQL de requirements.txt.
+pytest>=8.0

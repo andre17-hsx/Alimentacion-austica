@@ -257,13 +257,37 @@ El servidor tiene 4 núcleos compartidos con la VM de producción. Por eso:
 | `watcher.py` | vigilancia continua |
 | `backfill.py` | carga del histórico |
 | `reclasificar.py` | recalcula `Clasificación` con otros umbrales |
+| `comparaciones.py` | almacén CSV de las predicciones de varios modelos |
+| `comparar_modelos.py` | evalúa un modelo sobre clips ya registrados, para compararlo |
 | `app.py` | dashboard web |
 | `schema.sql` | esquema de la base |
+| `tests/` | suite de pytest (no toca MySQL ni TensorFlow) |
 
 > **Nota sobre el nombre `monitor_config.py`**: no se llama `config.py` a propósito. Los
 > módulos de `../Modelo/` hacen `from config import ...` esperando *su* configuración de
 > entrenamiento; un `config.py` aquí les llegaría primero por `sys.path` y rompería la
 > extracción de features.
+
+---
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest tests
+```
+
+Se corren **desde `Monitor/`** (como todo lo demás: los módulos se importan planos).
+
+La suite cubre solo **funciones puras**: parseo de nombres, umbrales de clasificación,
+normalización de rutas, el CSV de comparaciones, el parseo de `AUDIO_ROOTS`, los rangos de
+fechas de `backfill`/`comparar_modelos`, la lectura de parámetros de la URL y —lo más
+importante— `_ruta_permitida`, que es la barrera que impide que `/api/audio` sirva
+cualquier archivo del disco.
+
+No toca MySQL ni carga TensorFlow **a propósito**: una suite que necesita infraestructura
+no se corre, y una que no se corre no protege nada. Tarda menos de un segundo, así que no
+hay excusa para no lanzarla antes de cada commit.
 
 ---
 

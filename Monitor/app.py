@@ -192,8 +192,17 @@ def _ruta_permitida(ruta):
         return False
     for _hid, raiz in AUDIO_ROOTS:
         base = os.path.realpath(raiz)
-        if os.path.commonpath([real, base]) == base:
-            return True
+        try:
+            if os.path.commonpath([real, base]) == base:
+                return True
+        except ValueError:
+            # En Windows, commonpath LANZA si las dos rutas estan en unidades
+            # distintas ("Paths don't have the same drive"). Con una raiz en D:
+            # y el clip en C:, esa excepcion subia sin capturar hasta
+            # /api/audio y el usuario recibia un 500 opaco en vez del 403 que
+            # toca. Rutas en otra unidad simplemente no estan dentro de esta
+            # raiz: se sigue con la siguiente.
+            continue
     return False
 
 

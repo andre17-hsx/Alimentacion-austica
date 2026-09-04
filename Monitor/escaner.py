@@ -9,7 +9,6 @@ servidor el arbol es ano/mes/dia/hidrofono, pero si manana el mes pasa de "06"
 a "Junio", o se agrega un nivel, esto sigue funcionando igual.
 """
 import os
-from datetime import datetime
 
 import db
 import filenames
