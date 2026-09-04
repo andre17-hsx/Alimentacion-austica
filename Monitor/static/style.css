@@ -228,8 +228,13 @@ tbody td {
 tbody tr:last-child td { border-bottom: 0; }
 tbody tr:hover { background: var(--panel-alt); }
 
-.col-hora  { width: 96px;  white-space: nowrap; font-variant-numeric: tabular-nums; }
-.col-num   { width: 165px; text-align: center; white-space: nowrap;
+/* Ancho para "09:28:32 – 09:29:02": la celda muestra el intervalo del clip, no
+   solo su inicio. */
+.col-hora  { width: 158px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Estrechas a proposito: la cabecera dice "Eating"/"Aireacion" a secas (la
+   palabra "Confianza" se repetia en las dos y solo servia para ensanchar la
+   columna), y el contenido nunca pasa de "100.0 %". */
+.col-num   { width: 92px;  text-align: center; white-space: nowrap;
              font-variant-numeric: tabular-nums; font-weight: 600; }
 .col-clase { width: 172px; text-align: center; white-space: nowrap; }
 th.col-num { text-align: right; }
@@ -578,14 +583,24 @@ th.col-audio { text-align: right; }
 
 /* --- reproductor --- */
 
+/* Pegado al fondo de la ventana mientras se recorre la tabla: se escucha un
+   clip y se sigue leyendo filas sin perder de vista los controles. `sticky` y
+   no `fixed` para que siga ocupando su sitio en el flujo y no tape la
+   paginacion al llegar al final de la pagina. */
 .reproductor {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 9px 14px;
   border-top: 1px solid var(--borde);
   background: var(--panel-alt);
+  box-shadow: 0 -2px 8px rgba(0, 0, 0, .06);
 }
+/* Texto de reposo, cuando no hay ningun clip cargado. */
+.rep-archivo.rep-vacio { color: var(--texto-tenue); font-style: italic; }
 /* `display: flex` gana sobre el `display: none` que el navegador aplica al
    atributo [hidden], asi que el reproductor se veia vacio antes de pulsar
    ningun play. Hay que anularlo explicitamente. */

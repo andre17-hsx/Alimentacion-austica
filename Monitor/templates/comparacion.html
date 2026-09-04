@@ -11,8 +11,8 @@
        cual de style.css, para que las dos pantallas se vean como el mismo
        programa y no haya dos definiciones del mismo boton. */
 
-    /* Mismo motivo que .reproductor[hidden] en style.css: el display: flex de
-       .filtros gana sobre el display: none del atributo [hidden]. */
+    /* El display: flex de .filtros gana sobre el display: none del atributo
+       [hidden], asi que hay que anularlo explicitamente. */
     .filtros[hidden] { display: none; }
 
     /* Cabecera de dos niveles: el nombre del modelo manda sobre sus dos
@@ -121,7 +121,6 @@
           <thead>
             <tr>
               <th class="col-hora" rowspan="2">Hora</th>
-              <th class="col-archivo" rowspan="2">Archivo</th>
               <th class="grupo-modelo" colspan="3" id="cab-a"></th>
               <th class="grupo-modelo" colspan="3" id="cab-b"></th>
               <th class="col-audio inicio-grupo" rowspan="2">Audio</th>
@@ -136,13 +135,16 @@
             </tr>
           </thead>
           <tbody id="tbody">
-            <tr class="vacio"><td colspan="9">Cargando...</td></tr>
+            <tr class="vacio"><td colspan="8">Cargando...</td></tr>
           </tbody>
         </table>
       </div>
 
-      <div class="reproductor" id="reproductor" hidden>
-        <span class="rep-archivo" id="rep-archivo"></span>
+      <!-- Siempre visible y pegado al fondo (ver .reproductor en style.css):
+           aqui se escucha clip tras clip comparando, y una barra que aparece y
+           desaparece obliga a buscarla con la vista en cada uno. -->
+      <div class="reproductor" id="reproductor">
+        <span class="rep-archivo rep-vacio" id="rep-archivo">Pulsa &#9654; en una fila para escuchar el clip</span>
         <audio id="audio" controls preload="none"></audio>
         <label class="rep-ganancia" title="Amplifica la senal; el control de volumen del reproductor no pasa del 100 % del archivo">
           Volumen
@@ -152,9 +154,10 @@
             <option value="4">x4</option>
             <option value="8">x8</option>
             <option value="16">x16</option>
+            <option value="32">x32</option>
           </select>
         </label>
-        <button type="button" id="rep-cerrar" title="Cerrar reproductor">&times;</button>
+        <button type="button" id="rep-cerrar" title="Vaciar el reproductor">&times;</button>
       </div>
 
       <nav class="paginacion">
@@ -295,10 +298,33 @@ python comparar_modelos.py --modelo C:/ruta/al/candidato.keras --nombre candidat
              `<td class="col-num">${m.conf_aireacion.toFixed(1)} %</td>`;
     }
 
+    /* La celda de hora muestra el INTERVALO del clip en vez del nombre del
+       archivo, igual que en el dashboard: el nombre es largo, no aporta nada
+       que no este ya en la fila, y obligaba a truncarlo con puntos suspensivos
+       en cuanto la pantalla se estrechaba. El nombre completo queda en el
+       title. */
+    const DURACION_CLIP_S = {{ duracion_clip_s }};
+    const RANGO_REGEX =
+      /\d{4}[ _\-]+(\d{2})[_\-](\d{2})[_\-](\d{2})\s*-\s*(\d{2})[_\-](\d{2})[_\-](\d{2})/;
+
+    function intervalo(f) {
+      // Se prefiere el fin que trae el propio nombre: es la hora real de corte.
+      // Solo si el nombre no sigue la convencion se estima con la duracion
+      // nominal, que puede no valer para el ultimo clip de una sesion.
+      const m = RANGO_REGEX.exec(f.archivo);
+      if (m) return `${m[1]}:${m[2]}:${m[3]} – ${m[4]}:${m[5]}:${m[6]}`;
+      const p = /^(\d{2}):(\d{2}):(\d{2})$/.exec(f.hora || '');
+      if (!p) return f.hora || '';
+      const fin = new Date(0);
+      fin.setHours(+p[1], +p[2], +p[3] + DURACION_CLIP_S);
+      const dd = n => String(n).padStart(2, '0');
+      return `${f.hora} – ${dd(fin.getHours())}:${dd(fin.getMinutes())}:${dd(fin.getSeconds())}`;
+    }
+
     function filaHTML(f) {
-      return `<tr class="${f.distinto ? 'distinto' : ''}">
-        <td class="col-hora">${f.hora}</td>
-        <td class="col-archivo" title="${escapar(f.archivo)}">${escapar(f.archivo)}</td>
+      // data-archivo identifica la fila para poder marcarla al reproducirla.
+      return `<tr class="${f.distinto ? 'distinto' : ''}" data-archivo="${escapar(f.archivo)}">
+        <td class="col-hora" title="${escapar(f.archivo)}">${intervalo(f)}</td>
         ${celdasModelo(f.a, true)}
         ${celdasModelo(f.b, true)}
         <td class="col-audio inicio-grupo">
@@ -362,7 +388,7 @@ python comparar_modelos.py --modelo C:/ruta/al/candidato.keras --nombre candidat
       pintarResumen(d);
       el.tbody.innerHTML = d.filas.length
         ? d.filas.map(filaHTML).join('')
-        : `<tr class="vacio"><td colspan="9">${
+        : `<tr class="vacio"><td colspan="8">${
              d.n_clips === 0
                ? 'Ninguno de estos clips tiene prediccion de los dos modelos. Revisa el dia, el hidrofono, o corre comparar_modelos.py sobre este rango.'
                : (el.soloDif.checked
@@ -459,12 +485,24 @@ python comparar_modelos.py --modelo C:/ruta/al/candidato.keras --nombre candidat
       if (nodoGanancia) nodoGanancia.gain.value = v;
     });
 
+    /* Marca la fila que esta sonando. Sin esto, con "solo discrepancias"
+       apagado se escuchan clips casi identicos uno tras otro y se pierde de
+       vista cual es el que suena. */
+    function marcarFila(fila) {
+      el.tbody.querySelectorAll('tr.seleccionada').forEach(
+        tr => tr.classList.remove('seleccionada'));
+      if (fila) fila.classList.add('seleccionada');
+    }
+
     el.tbody.addEventListener('click', (ev) => {
       const boton = ev.target.closest('button.acc-play');
       if (!boton) return;
-      const nombre = boton.closest('tr').querySelector('.col-archivo');
-      el.repArchivo.textContent = nombre ? nombre.title || nombre.textContent : '';
-      el.reproductor.hidden = false;
+      const fila = boton.closest('tr');
+      // El title de la celda de hora lleva el nombre completo del archivo.
+      const celda = fila.querySelector('.col-hora');
+      el.repArchivo.textContent = celda ? celda.title || celda.textContent : '';
+      el.repArchivo.classList.remove('rep-vacio');
+      marcarFila(fila);
       // Por id, nunca por ruta: /api/audio solo acepta ids de filas que el
       // propio sistema escribio.
       el.audio.src = '/api/audio?id=' + encodeURIComponent(boton.dataset.id);
@@ -478,11 +516,14 @@ python comparar_modelos.py --modelo C:/ruta/al/candidato.keras --nombre candidat
     el.audio.addEventListener('error', () => {
       el.repArchivo.textContent = 'no se pudo cargar el audio (revisa que el archivo siga en disco)';
     });
+    // Vacia el reproductor, pero NO lo oculta: la barra es fija.
     el.repCerrar.addEventListener('click', () => {
       el.audio.pause();
       el.audio.removeAttribute('src');
       el.audio.load();
-      el.reproductor.hidden = true;
+      el.repArchivo.textContent = 'Pulsa ▶ en una fila para escuchar el clip';
+      el.repArchivo.classList.add('rep-vacio');
+      marcarFila(null);
     });
 
     (async () => {

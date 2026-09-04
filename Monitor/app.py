@@ -255,6 +255,8 @@ def comparacion():
         hidrofono_activo=_hidrofono_pedido(),
         por_pagina=DASHBOARD_POR_PAGINA,
         opciones_pagina=DASHBOARD_OPCIONES_PAGINA,
+        # Para estimar el fin de un clip cuyo nombre no trae la hora de corte.
+        duracion_clip_s=CLIP_DURACION_S,
     )
 
 
