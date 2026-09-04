@@ -81,7 +81,9 @@
 
 body {
   margin: 0;
-  padding: 0 22px 32px;
+  /* El hueco de abajo reserva sitio para la barra fija del reproductor (ver
+     .reproductor): sin el, la paginacion queda debajo y no se puede pulsar. */
+  padding: 0 22px 74px;
   background: var(--fondo);
   color: var(--texto);
   font: 14px/1.5 "Segoe UI", system-ui, sans-serif;
@@ -186,18 +188,20 @@ main {
 
 /* table-layout:fixed hace que las columnas respeten los anchos de abajo en vez
    de estirarse con el contenido. min-width es su contrapeso: sin el, en una
-   pantalla angosta las columnas fijas se comen todo el ancho y la de Archivo
-   (que no tiene ancho propio, se queda con el sobrante) colapsa a cero y
-   desaparece. Con min-width, la tabla scrollea horizontalmente dentro de
-   .tabla-wrap en vez de perder una columna. */
-/* El valor sale de sumar las columnas de ancho fijo y dejarle a Archivo un
-   minimo decente: 96 (hora) + 165 + 165 (confianzas) + 172 (clase) + 86
-   (audio) = 684, mas 216 para el nombre = 900. Si se agrega o se quita una
-   columna hay que recalcularlo: Archivo es la unica sin ancho propio, se queda
-   con las sobras, y si no sobra nada se encoge hasta desaparecer. */
+   pantalla angosta el reparto proporcional encoge las columnas por debajo de
+   su ancho declarado y el contenido se recorta. Con min-width, la tabla
+   scrollea horizontalmente dentro de .tabla-wrap en vez de aplastarse. */
+/* `max-content` y no un numero fijo: con table-layout:fixed equivale a la suma
+   de los anchos de columna declarados arriba, asi que el minimo se recalcula
+   solo al agregar, quitar o estrechar una columna. Antes era 900px a mano y ya
+   habia quedado desfasado. Sirve ademas para las dos pantallas, que no tienen
+   el mismo numero de columnas.
+   El par width/min-width es lo que da el comportamiento buscado: si sobra
+   ancho la tabla se estira y lo ocupa todo; si falta, se planta en lo que mide
+   su contenido y es .tabla-wrap quien scrollea, en vez de aplastar columnas. */
 table {
   width: 100%;
-  min-width: 900px;
+  min-width: max-content;
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -577,20 +581,31 @@ th.col-audio { text-align: right; }
   color: var(--c-aireacion);
 }
 /* Confirmacion de la copia: sin ella el usuario no sabe si funciono y vuelve
-   a pulsar. Verde si se copio, ambar si hubo que caer al metodo manual. */
-.acc-ok    { background: var(--c-eating-suave); border-color: var(--c-eating); color: var(--c-eating-texto); }
-.acc-fallo { background: #fff6e6; border-color: var(--aviso); color: var(--aviso); }
+   a pulsar. Verde si se copio, ambar si hubo que caer al metodo manual.
+
+   Va con doble clase (.acc.acc-ok) y repitiendo el :hover A PROPOSITO. Con un
+   solo .acc-ok la confirmacion no se veia NUNCA: al terminar de pulsar el
+   cursor sigue encima del boton, y .acc:hover tiene mas especificidad, asi que
+   ganaba y repintaba el boton de azul como si nada hubiera pasado. */
+.acc.acc-ok,    .acc.acc-ok:hover    { background: var(--c-eating-suave); border-color: var(--c-eating); color: var(--c-eating-texto); }
+.acc.acc-fallo, .acc.acc-fallo:hover { background: #fff6e6; border-color: var(--aviso); color: var(--aviso); }
+/* El tic/aspa se dibuja mas grande que el 📋 que sustituye: a 11px casi no se
+   distingue del icono normal. */
+.acc.acc-ok, .acc.acc-fallo { font-size: 14px; font-weight: 700; }
 
 /* --- reproductor --- */
 
-/* Pegado al fondo de la ventana mientras se recorre la tabla: se escucha un
-   clip y se sigue leyendo filas sin perder de vista los controles. `sticky` y
-   no `fixed` para que siga ocupando su sitio en el flujo y no tape la
-   paginacion al llegar al final de la pagina. */
+/* Anclado al fondo de la VENTANA, no al de la tabla. Con `sticky` se despegaba
+   en cuanto la tabla salia de pantalla (al subir al grafico o al bajar a la
+   paginacion), que es justo cuando hace falta: se escucha un clip mientras se
+   mira el resto de la pagina. `fixed` lo saca del flujo, asi que el
+   padding-bottom del body reserva su hueco para que no tape la paginacion. */
 .reproductor {
-  position: sticky;
+  position: fixed;
+  left: 0;
+  right: 0;
   bottom: 0;
-  z-index: 5;
+  z-index: 20;
   display: flex;
   align-items: center;
   gap: 12px;

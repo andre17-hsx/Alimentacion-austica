@@ -767,13 +767,21 @@
       return ok;
     }
 
+    const GLIFO_COPIAR = '\u{1F4CB}';   // 📋
+
     function avisarCopiado(boton, ok, ruta) {
       // Sin confirmacion visible, copiar al portapapeles no da ninguna senal
       // de haber ocurrido y el usuario lo pulsa tres veces.
+      //
+      // Ademas del color se cambia el ICONO a un tic: el recuadro de 28x28 es
+      // pequeno y un cambio de fondo ahi se pasa por alto con facilidad, sobre
+      // todo con el cursor encima tapandolo.
       boton.classList.add(ok ? 'acc-ok' : 'acc-fallo');
+      boton.textContent = ok ? '✓' : '✕';
       boton.title = ok ? 'Ruta copiada' : 'No se pudo copiar; la ruta es: ' + ruta;
       setTimeout(() => {
         boton.classList.remove('acc-ok', 'acc-fallo');
+        boton.textContent = GLIFO_COPIAR;
         boton.title = 'Copiar la ruta del archivo';
       }, 1400);
       if (!ok) window.prompt('Copia la ruta manualmente:', ruta);
