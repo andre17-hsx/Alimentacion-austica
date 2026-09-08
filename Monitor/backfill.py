@@ -82,7 +82,7 @@ def main():
     revisados = 0
     primera = ultima = None
     inicio_scan = time.time()
-    for ruta, _tamano, hid in listar_audios(raices):
+    for ruta, _tamano, _mtime, hid in listar_audios(raices):
         revisados += 1
         if revisados % AVISO_CADA == 0:
             print(f"  ...{revisados} archivos revisados, {len(candidatos)} en el rango "

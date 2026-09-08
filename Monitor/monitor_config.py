@@ -114,6 +114,25 @@ MODEL_PATH = _env("MODEL_PATH", os.path.join(_REPO_ROOT, "Modelo", "trained_mode
 # Extensiones de audio que el watcher considera.
 AUDIO_EXTENSIONS = (".wav",)
 
+# Fecha (YYYY-MM-DD) a partir de la cual el watcher considera los audios. Los
+# grabados ANTES se ignoran por completo: ni se clasifican ni se guardan.
+#
+# Para que existe: la carpeta de audios acumula el historico entero, y el
+# watcher esta para vigilar lo que llega AHORA. Sin un piso, un arbol con meses
+# de grabaciones obliga a clasificarlo entero antes de llegar a lo de hoy, y lo
+# actual -- lo unico que sirve para vigilar la alimentacion -- queda al final de
+# la cola.
+#
+# Se compara contra la hora de GRABACION (la del nombre del archivo), no contra
+# la fecha del filesystem, por la misma razon que backfill: si los audios se
+# copiaron al servidor de golpe, todos tendrian mtime de hoy y el piso no
+# filtraria nada.
+#
+# Vacio = sin piso, se considera todo el arbol (el comportamiento de siempre).
+# Para cargar lo anterior a esta fecha esta backfill.py, que para eso tiene
+# rango de fechas, barra de progreso y --simular.
+FECHA_MINIMA = _env("FECHA_MINIMA", "")
+
 # --- Comparacion de modelos ---
 # CSV donde comparar_modelos.py deja la prediccion de CADA modelo sobre cada
 # clip, y de donde lee la pantalla /comparacion. Es material de trabajo, no del

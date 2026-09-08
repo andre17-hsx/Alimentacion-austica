@@ -8,6 +8,7 @@ El recorrido es RECURSIVO y no interpreta los nombres de las carpetas. En el
 servidor el arbol es ano/mes/dia/hidrofono, pero si manana el mes pasa de "06"
 a "Junio", o se agrega un nivel, esto sigue funcionando igual.
 """
+import logging
 import os
 
 import db
@@ -16,9 +17,15 @@ from clasificacion import clasificar
 from monitor_config import AUDIO_ROOTS, AUDIO_EXTENSIONS
 from predict import ErrorDeAudio
 
+log = logging.getLogger("watcher")
+
+# Carpetas por las que ya se aviso. Sin esto, una unidad de red caida escribiria
+# el mismo aviso en cada pasada (cada 15s, 24/7) y ahogaria el log.
+_carpetas_avisadas = set()
+
 
 def listar_audios(raices=None):
-    """Itera (ruta, tamano, hidrofono) de todos los audios bajo cada raiz.
+    """Itera (ruta, tamano, mtime, hidrofono) de todos los audios bajo cada raiz.
 
     `raices` es una lista de (hidrofono_fijo | None, ruta) -- por defecto la de
     monitor_config.AUDIO_ROOTS. El hidrofono fijo se arrastra desde la raiz
@@ -43,14 +50,24 @@ def _listar_una_raiz(raiz, hid):
                         pila.append(entry.path)
                     elif entry.name.lower().endswith(AUDIO_EXTENSIONS):
                         try:
-                            yield entry.path, entry.stat().st_size, hid
+                            # Un solo stat() por archivo: el mtime sale de la
+                            # misma llamada que el tamano, y asi quien filtre
+                            # por fecha no tiene que ir al disco otra vez.
+                            st = entry.stat()
                         except OSError:
                             # El archivo desaparecio entre el scandir y el stat.
                             continue
-        except OSError:
+                        yield entry.path, st.st_size, st.st_mtime, hid
+        except OSError as e:
             # Una carpeta inaccesible, una ruta mal escrita en el .env o una
             # unidad de red caida no deben tumbar el recorrido completo ni el
-            # servicio: se salta esa carpeta y se sigue con las demas.
+            # servicio: se salta esa carpeta y se sigue con las demas. Pero SI
+            # se avisa: saltarla en silencio hace que el watcher parezca sano
+            # mientras no ve ni un archivo, que es indistinguible de "no han
+            # llegado audios".
+            if actual not in _carpetas_avisadas:
+                _carpetas_avisadas.add(actual)
+                log.warning(f"[aviso] no se pudo leer la carpeta {actual}: {e}")
             continue
 
 

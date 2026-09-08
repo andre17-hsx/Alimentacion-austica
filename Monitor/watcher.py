@@ -21,8 +21,10 @@ import time
 from logging.handlers import RotatingFileHandler
 
 import db
+import filenames
+import rangos
 from escaner import listar_audios, procesar_archivo
-from monitor_config import AUDIO_ROOTS, INTERVALO_POLLING_S, LOG_PATH
+from monitor_config import AUDIO_ROOTS, FECHA_MINIMA, INTERVALO_POLLING_S, LOG_PATH
 from predict import Clasificador
 
 log = logging.getLogger("watcher")
@@ -49,9 +51,16 @@ def main():
                     help="vigilar SOLO esta carpeta, ignorando AUDIO_ROOTS del .env")
     ap.add_argument("--intervalo", type=int, default=INTERVALO_POLLING_S,
                     help="segundos entre pasadas")
+    ap.add_argument("--desde", default=FECHA_MINIMA or None,
+                    help="ignorar los audios GRABADOS antes de este dia "
+                         "(YYYY-MM-DD). Por defecto, FECHA_MINIMA del .env")
     args = ap.parse_args()
 
     configurar_logging()
+
+    # El piso se compara contra la hora de grabacion, asi que un dia se toma
+    # entero desde su medianoche: --desde 2026-08-01 incluye ese 1 de agosto.
+    fecha_minima = rangos.dia(args.desde, "desde") if args.desde else None
 
     raices = [(None, args.raiz)] if args.raiz else AUDIO_ROOTS
     faltan = [r for _hid, r in raices if not os.path.isdir(r)]
@@ -70,6 +79,11 @@ def main():
     for hid, r in raices:
         log.info(f"Vigilando: {r}" + (f"   (hidrofono {hid})" if hid else ""))
     log.info(f"Intervalo: {args.intervalo}s   |   Detecciones ya en la BD: {n_previas}")
+    if fecha_minima:
+        log.info(f"Solo audios grabados desde: {fecha_minima:%Y-%m-%d} "
+                 f"(lo anterior se ignora; para cargarlo, backfill.py)")
+    else:
+        log.info("Sin piso de fecha: se considera todo el arbol de audios")
     log.info("Cargando modelo (tarda unos segundos)...")
     clasificador = Clasificador()
     log.info(f"Modelo cargado: {clasificador.model_path}")
@@ -84,13 +98,26 @@ def main():
     tamanos_previos = {}
 
     log.info("Listo. Esperando audios nuevos... (Ctrl+C para salir)")
+    # Cada cuantas pasadas se anota un latido aunque no haya pasado nada. Sin
+    # el, un watcher que no encuentra NINGUN archivo (raiz equivocada, carpeta
+    # ilegible, extension que no es .wav) se ve exactamente igual que uno sano
+    # esperando: silencio total. ~5 min con el intervalo por defecto.
+    PASADAS_POR_LATIDO = max(1, 300 // max(1, args.intervalo))
+    pasada = 0
     try:
         while True:
+            pasada += 1
             inicio = time.time()
             vistos = {}
             nuevos = 0
 
-            for ruta, tamano, hid in listar_audios(raices):
+            for ruta, tamano, mtime, hid in listar_audios(raices):
+                # El piso de fecha va PRIMERO, antes de normalizar la ruta y de
+                # consultar los diccionarios: es el filtro que descarta mas
+                # archivos (todo el historico) y el mas barato de todos, porque
+                # hora_estimada lee el nombre y no vuelve al disco.
+                if fecha_minima and filenames.hora_estimada(ruta, mtime) < fecha_minima:
+                    continue
                 # Se canonicaliza ANTES de usarla como clave en ningun sitio:
                 # `procesadas` viene normalizado desde la BD y `tamanos_previos`
                 # se compara consigo mismo entre pasadas, asi que las tres
@@ -117,6 +144,11 @@ def main():
             tamanos_previos = vistos
             if nuevos:
                 log.info(f"Pasada completa: {nuevos} audio(s) nuevo(s) en {time.time()-inicio:.1f}s")
+            elif pasada % PASADAS_POR_LATIDO == 0:
+                pendientes = sum(1 for r in vistos if r not in procesadas)
+                log.info(f"Sin novedades: {len(vistos)} audio(s) bajo las raices, "
+                         f"{pendientes} sin procesar todavia "
+                         f"(recorrido: {time.time()-inicio:.1f}s)")
 
             time.sleep(max(1, args.intervalo))
     except KeyboardInterrupt:

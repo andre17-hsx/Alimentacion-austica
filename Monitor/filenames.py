@@ -78,6 +78,21 @@ def hidrofono_desde_ruta(ruta):
     return "desconocido"
 
 
+def hora_estimada(ruta, mtime):
+    """Hora de grabacion SIN tocar el disco, para filtros baratos.
+
+    Misma regla que metadatos() -- el nombre manda y el mtime es el salvavidas
+    -- pero recibe el mtime ya leido en vez de ir a buscarlo. El watcher la
+    llama para cada archivo de cada pasada, y ahi un os.stat() de mas por
+    archivo se nota: sobre una unidad de red es un ida y vuelta por clip.
+
+    `mtime` es el st_mtime que os.scandir ya devolvio en el mismo recorrido."""
+    parsed = parsear_nombre(os.path.basename(ruta))
+    if parsed:
+        return parsed["hora_grabacion"]
+    return datetime.fromtimestamp(mtime).replace(microsecond=0)
+
+
 def metadatos(ruta, hidrofono=None):
     """Punto de entrada usado por watcher.py y backfill.py.
 

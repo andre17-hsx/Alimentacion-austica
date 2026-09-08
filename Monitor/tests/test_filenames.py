@@ -98,3 +98,38 @@ class TestMetadatos:
         _hid, hora, origen = filenames.metadatos(str(wav))
         assert origen == "mtime"
         assert hora.microsecond == 0     # se trunca para que case con DATETIME
+
+
+class TestHoraEstimada:
+    """El filtro barato que usa el watcher para el piso de fecha.
+
+    Tiene que dar EXACTAMENTE lo mismo que metadatos(), porque si divergieran
+    el watcher descartaria por una hora y guardaria otra: un clip podria
+    quedar fuera del piso por el nombre y dentro por el mtime, o al reves, y el
+    corte de FECHA_MINIMA dejaria de significar lo que dice."""
+
+    def test_usa_la_hora_del_nombre_e_ignora_el_mtime(self):
+        """El nombre manda. Si se colara el mtime, copiar el historico al
+        servidor pondria todos los clips 'hoy' y el piso no filtraria nada."""
+        r = ruta("C:", "Audios", "38test_06_06_2026 09_28_32 - 09_29_02.wav")
+        assert filenames.hora_estimada(r, 0) == datetime(2026, 6, 6, 9, 28, 32)
+
+    def test_sin_convencion_cae_al_mtime_recibido(self, tmp_path):
+        wav = tmp_path / "grabacion_sin_convencion.wav"
+        wav.write_bytes(b"")
+        esperado = os.path.getmtime(str(wav))
+        assert (filenames.hora_estimada(str(wav), esperado)
+                == datetime.fromtimestamp(esperado).replace(microsecond=0))
+
+    def test_no_toca_el_disco(self):
+        """Se llama para cada archivo de cada pasada: si volviera a hacer stat,
+        sobre una unidad de red seria un ida y vuelta por clip. La ruta no
+        existe a proposito -- si fuera al disco, esto reventaria."""
+        r = ruta("Z:", "no", "existe", "38test_01_08_2026 00_00_00.wav")
+        assert filenames.hora_estimada(r, 0) == datetime(2026, 8, 1, 0, 0, 0)
+
+    def test_coincide_con_metadatos_cuando_el_nombre_es_valido(self, tmp_path):
+        wav = tmp_path / "44test_13_06_2026 14_02_00 - 14_02_30.wav"
+        wav.write_bytes(b"")
+        _hid, hora, _origen = filenames.metadatos(str(wav))
+        assert filenames.hora_estimada(str(wav), os.path.getmtime(str(wav))) == hora
