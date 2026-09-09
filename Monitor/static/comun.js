@@ -88,12 +88,39 @@ window.Monitor = Object.assign(window.Monitor || {}, (function () {
     let ctx = null, nodoGanancia = null;
     let idActual = null, textoActual = '';
 
+    let urlBlob = null;
+
+    /* Los bytes que el espectrograma ya descargo se le pasan al <audio> como
+       Blob, para que pulsar play NO vuelva a bajar el mismo clip del servidor.
+       Medido: sin esto son dos descargas de 2.5 MB por clip de 30 s.
+
+       Solo se hace con el audio parado y sin empezar: cambiar el src de un
+       clip que ya esta sonando lo cortaria de golpe. Como poner el src no
+       descarga nada (preload="none"), esto llega a tiempo en el caso normal --
+       seleccionar la fila y pulsar play despues -- sin retrasar el arranque. */
+    function usarBytesDescargados(id, bytes) {
+      if (id !== idActual || !audio.paused || audio.currentTime > 0) return;
+      // El Blob copia los bytes aqui mismo, antes de que decodeAudioData
+      // desacople el ArrayBuffer original.
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+      soltarBlob();
+      urlBlob = url;
+      audio.src = url;
+    }
+
+    // Sin revocar, cada clip revisado deja su copia en memoria del navegador.
+    function soltarBlob() {
+      if (urlBlob) URL.revokeObjectURL(urlBlob);
+      urlBlob = null;
+    }
+
     /* Espectrograma (static/espectrograma.js). Es opcional a proposito: si ese
        script no esta cargado, el reproductor funciona igual que siempre. */
     const espectro = (window.Monitor && window.Monitor.Espectrograma)
       ? window.Monitor.Espectrograma.crear({
           // Click en el espectrograma -> saltar a ese instante.
           onBuscar(segundos) { audio.currentTime = segundos; },
+          onBytes: usarBytesDescargados,
         })
       : null;
 
@@ -169,6 +196,7 @@ window.Monitor = Object.assign(window.Monitor || {}, (function () {
       audio.pause();
       audio.removeAttribute('src');
       audio.load();                 // corta la descarga en curso
+      soltarBlob();
       etiqueta.textContent = TEXTO_VACIO;
       etiqueta.classList.add('rep-vacio');
       idActual = null;
@@ -231,6 +259,9 @@ window.Monitor = Object.assign(window.Monitor || {}, (function () {
         etiqueta.classList.remove('rep-vacio');
         idActual = id;
         textoActual = texto || '';
+        // El blob del clip anterior ya no sirve: liberarlo aqui evita acumular
+        // una copia de 2.5 MB por cada clip revisado.
+        soltarBlob();
         // Solo si el panel esta abierto: calcular la FFT de un clip que nadie
         // esta mirando congelaria la pagina por nada en cada seleccion.
         if (espectro && espectro.visible) espectro.mostrar(id, textoActual);

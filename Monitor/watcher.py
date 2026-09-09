@@ -110,6 +110,11 @@ def main():
             inicio = time.time()
             vistos = {}
             nuevos = 0
+            # Tiempo gastado en clasificar, para poder restarlo del total y
+            # saber cuanto cuesta SOLO recorrer el arbol. Es la diferencia
+            # entre "el modelo va lento" y "el recorrido va lento", que piden
+            # arreglos opuestos y no se distinguen mirando el total.
+            t_modelo = 0.0
 
             for ruta, tamano, mtime, hid in listar_audios(raices):
                 # El piso de fecha va PRIMERO, antes de normalizar la ruta y de
@@ -132,23 +137,28 @@ def main():
                 if tamanos_previos.get(ruta) != tamano:
                     # Primera vez que lo vemos, o todavia esta creciendo.
                     continue
+                t0 = time.time()
                 try:
                     procesar_archivo(ruta, clasificador, hidrofono=hid, log=log.info)
                 except Exception as e:
                     # Un error inesperado en un archivo no debe matar el
                     # servicio: se anota y se sigue con el siguiente.
                     log.exception(f"[error] fallo inesperado procesando {ruta}: {e}")
+                t_modelo += time.time() - t0
                 procesadas.add(ruta)
                 nuevos += 1
 
             tamanos_previos = vistos
+            total = time.time() - inicio
             if nuevos:
-                log.info(f"Pasada completa: {nuevos} audio(s) nuevo(s) en {time.time()-inicio:.1f}s")
+                log.info(f"Pasada completa: {nuevos} audio(s) nuevo(s) en {total:.1f}s "
+                         f"({t_modelo:.1f}s clasificando, {total - t_modelo:.1f}s "
+                         f"recorriendo {len(vistos)} archivo(s))")
             elif pasada % PASADAS_POR_LATIDO == 0:
                 pendientes = sum(1 for r in vistos if r not in procesadas)
                 log.info(f"Sin novedades: {len(vistos)} audio(s) bajo las raices, "
                          f"{pendientes} sin procesar todavia "
-                         f"(recorrido: {time.time()-inicio:.1f}s)")
+                         f"(recorrido: {total:.1f}s)")
 
             time.sleep(max(1, args.intervalo))
     except KeyboardInterrupt:

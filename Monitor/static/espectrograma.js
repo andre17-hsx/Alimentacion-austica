@@ -311,6 +311,14 @@ window.Monitor.Espectrograma = (function () {
         const resp = await fetch('/api/audio?id=' + encodeURIComponent(id));
         if (!resp.ok) throw new Error('no se pudo descargar el clip');
         const bruto = await resp.arrayBuffer();
+
+        // Se entregan los bytes ANTES de decodificar, y por dos razones. Una:
+        // decodeAudioData DESACOPLA el ArrayBuffer que recibe, asi que despues
+        // ya no sirve para nada. Dos: quien escucha esto puede darselos al
+        // <audio> y ahorrarse una segunda descarga del mismo clip -- medido,
+        // son 2.5 MB por clip de 30 s que el navegador no reutiliza solo.
+        if (mio === peticion && cfg.onBytes) cfg.onBytes(id, bruto);
+
         const buffer = await ctxAudio.decodeAudioData(bruto);
         if (mio !== peticion) return;   // el usuario ya cambio de clip
 
