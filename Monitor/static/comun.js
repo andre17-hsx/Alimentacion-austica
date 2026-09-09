@@ -75,7 +75,7 @@ window.Monitor = Object.assign(window.Monitor || {}, (function () {
   const GANANCIA_POR_DEFECTO = 4;
   const CLAVE_GANANCIA = 'monitor_ganancia';
   const CLAVE_ESPECTRO = 'monitor_espectrograma';
-  const TEXTO_VACIO = 'Pulsa ▶ en una fila para escuchar el clip';
+  const TEXTO_VACIO = 'Selecciona una fila para cargar el clip aqui';
 
   function crearReproductor(opciones) {
     const cfg = opciones || {};
@@ -102,6 +102,18 @@ window.Monitor = Object.assign(window.Monitor || {}, (function () {
       return Number.isFinite(v) && v > 0 ? v : GANANCIA_POR_DEFECTO;
     }
 
+    /* Ganancia actual, siempre un numero valido.
+
+       El <select> RECHAZA un valor que no este entre sus opciones y se queda
+       vacio: pasa si en localStorage hay una ganancia de una version anterior
+       con otra lista de opciones. Sin este filtro, parseFloat("") da NaN,
+       asignarlo a gain.value lanza y la cadena de audio queda a medio montar,
+       con el clip sonando mudo y sin ninguna pista de por que. */
+    function gananciaActual() {
+      const v = parseFloat(selGanancia.value);
+      return Number.isFinite(v) && v > 0 ? v : GANANCIA_POR_DEFECTO;
+    }
+
     function construirCadena() {
       // createMediaElementSource solo puede llamarse UNA vez por elemento, de
       // ahi que la cadena se monte una sola vez y se reutilice.
@@ -111,7 +123,7 @@ window.Monitor = Object.assign(window.Monitor || {}, (function () {
       ctx = new AC();
       const fuente = ctx.createMediaElementSource(audio);
       nodoGanancia = ctx.createGain();
-      nodoGanancia.gain.value = parseFloat(selGanancia.value);
+      nodoGanancia.gain.value = gananciaActual();
 
       const limitador = ctx.createDynamicsCompressor();
       limitador.threshold.value = -3;
@@ -126,14 +138,31 @@ window.Monitor = Object.assign(window.Monitor || {}, (function () {
     }
 
     selGanancia.value = String(gananciaGuardada());
+    // Si el valor guardado ya no es una de las opciones, el <select> lo dejo
+    // vacio: se vuelve al de por defecto para que la lista muestre lo que de
+    // verdad se va a aplicar.
+    if (!selGanancia.value) selGanancia.value = String(GANANCIA_POR_DEFECTO);
+
     selGanancia.addEventListener('change', () => {
-      const v = parseFloat(selGanancia.value);
+      const v = gananciaActual();
       localStorage.setItem(CLAVE_GANANCIA, v);
       if (nodoGanancia) nodoGanancia.gain.value = v;   // aplica en caliente
     });
 
     audio.addEventListener('error', () => {
       etiqueta.textContent = 'no se pudo cargar el audio (revisa que el archivo siga en disco)';
+    });
+
+    /* Un clip se puede cargar sin sonar (seleccionar una fila) y arrancarse
+       despues con el boton play del PROPIO reproductor, que es del navegador y
+       no pasa por `cargar`. Sin esto, esos audios sonarian sin la cadena de
+       ganancia montada -- o sea al volumen original del archivo, que con estos
+       hidrofonos es casi inaudible -- y el selector de x1..x32 no haria nada.
+       El evento 'play' es tambien un gesto del usuario, asi que el navegador
+       deja crear el AudioContext aqui. */
+    audio.addEventListener('play', () => {
+      construirCadena();
+      if (ctx && ctx.state === 'suspended') ctx.resume();
     });
 
     function vaciar() {
@@ -192,15 +221,22 @@ window.Monitor = Object.assign(window.Monitor || {}, (function () {
       /* `id` es el de la fila en `detecciones`. Se pide por id y nunca por
          ruta: /api/audio solo acepta ids de filas que el propio sistema
          escribio, asi el navegador no puede nombrar un archivo del servidor. */
-      cargar(id, texto) {
+      /* `opciones.reproducir: false` deja el clip CARGADO y listo, pero sin
+         sonar: es lo que quiere quien va seleccionando filas para mirar su
+         espectrograma, y solo pulsa play en las que le interesan. Arrancar el
+         audio en cada seleccion obligaba a pausarlo una y otra vez. */
+      cargar(id, texto, opciones) {
+        const auto = !(opciones && opciones.reproducir === false);
         etiqueta.textContent = texto || '';
         etiqueta.classList.remove('rep-vacio');
         idActual = id;
         textoActual = texto || '';
         // Solo si el panel esta abierto: calcular la FFT de un clip que nadie
-        // esta mirando congelaria la pagina por nada en cada play.
+        // esta mirando congelaria la pagina por nada en cada seleccion.
         if (espectro && espectro.visible) espectro.mostrar(id, textoActual);
         audio.src = '/api/audio?id=' + encodeURIComponent(id);
+        if (!auto) return;
+
         // La cadena se monta aqui y no al cargar la pagina: los navegadores
         // solo dejan crear un AudioContext a partir de un gesto del usuario.
         construirCadena();

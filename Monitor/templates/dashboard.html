@@ -622,13 +622,16 @@
        hidrofonos graban muy bajo y el <audio> solo ATENUA, asi que hay que
        multiplicar la senal por Web Audio. Aqui queda unicamente lo propio del
        dashboard: que reproducir tambien seleccione el clip. */
-    /* Solo carga el audio. Separado de `reproducir` para que `seleccionar`
-       pueda usarlo sin volver a llamarse a si misma. */
+    /* Deja el clip en el reproductor SIN hacerlo sonar. Separado de
+       `reproducir` para que `seleccionar` pueda usarlo sin volver a llamarse a
+       si misma. */
     function cargarEnReproductor(boton) {
       // El title de la celda de hora lleva el nombre completo del archivo; la
       // celda solo muestra el intervalo.
       const celda = boton.closest('tr').querySelector('.col-hora');
-      reproductor.cargar(boton.dataset.id, celda ? celda.title || celda.textContent : '');
+      reproductor.cargar(boton.dataset.id,
+                         celda ? celda.title || celda.textContent : '',
+                         { reproducir: false });
     }
 
     function reproducir(boton) {
@@ -817,11 +820,11 @@
       // mirando esa fila y moverle el scroll bajo el cursor desorienta.
       marcarFilaSeleccionada(origen === 'grafico');
 
-      // Seleccionar es tambien cargar el clip en el reproductor. Antes habia
-      // que pulsar ademas el boton de play, y en una revision se selecciona un
-      // clip tras otro para oirlos: era un clic de mas cada vez. `forzar` viene
-      // del propio boton de play, que ya cargo el audio; volver a cargarlo aqui
-      // cortaria la reproduccion que acaba de empezar.
+      // Seleccionar DEJA el clip en el reproductor, listo para pulsar play,
+      // pero no lo hace sonar: al ir mirando fila por fila, un audio que
+      // arranca solo en cada clic hay que pausarlo una y otra vez.
+      // `forzar` viene del propio boton de play, que ya cargo el audio y lo
+      // esta reproduciendo; volver a cargarlo aqui lo cortaria.
       if (!forzar) {
         if (estado.seleccion) reproducirSeleccion();
         else reproductor.vaciar();       // deseleccionar tambien apaga el audio
