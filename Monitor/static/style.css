@@ -743,11 +743,11 @@ th.col-audio { text-align: right; }
 /* Boton de la barra del reproductor (hoy solo el del espectrograma). */
 .rep-boton {
   flex: 0 0 auto;
-  padding: 5px 10px;
-  font-size: 11px;
+  padding: 3px 8px;
+  font-size: 10px;
   font-weight: 650;
   text-transform: uppercase;
-  letter-spacing: .5px;
+  letter-spacing: .4px;
   color: var(--texto-medio);
   background: var(--panel);
   border: 1px solid var(--borde-fuerte);

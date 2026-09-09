@@ -13,7 +13,13 @@
  */
 'use strict';
 
-window.Monitor = (function () {
+/* Se FUSIONA sobre lo que ya haya en `Monitor` en vez de asignar el objeto
+   entero. Asignando, este archivo borraba lo que hubiera registrado antes otro
+   script -- que es justo lo que pasaba con espectrograma.js: se cargaba
+   primero, dejaba Monitor.Espectrograma, y esta linea lo tiraba a la basura.
+   El sintoma era mudo: el boton del espectrograma no hacia nada y la consola
+   no decia una palabra. Asi el orden de los <script> deja de importar. */
+window.Monitor = Object.assign(window.Monitor || {}, (function () {
 
   /* --- escapado ---
      Los nombres de archivo y las rutas salen del disco, no de un formulario,
@@ -255,4 +261,4 @@ window.Monitor = (function () {
   }
 
   return { escapar, crearIntervalo, crearReproductor, crearPaginacion };
-})();
+})());
