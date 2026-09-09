@@ -11,60 +11,42 @@
  * levantando con Flask + PyMySQL, sin numpy ni TensorFlow. Por eso la FFT esta
  * escrita aqui a mano en vez de traer una libreria.
  *
- * Esto NO es lo que ve el modelo: es un espectrograma lineal en dB pensado para
- * el ojo humano, con el eje de frecuencia logaritmico. Para la representacion
- * exacta del modelo (mel de 128 bandas) esta /api/espectrograma.
+ * Esto NO es lo que ve el modelo. Es, a proposito, la MISMA representacion que
+ * da Audacity, que es la referencia con la que se revisan estos audios a mano:
+ * nivel en dBFS, eje de frecuencia lineal, y un mapeo de color fijo con dos
+ * perillas -- Gain y Range -- sin auto-contraste ni normalizacion por banda.
+ *
+ * Se probo a "mejorarlo" restandole a cada banda su piso de ruido para que el
+ * fondo saliera mas oscuro. Se veia peor y, sobre todo, distinto de Audacity:
+ * en una imagen procesada asi, el ojo entrenado en Audacity ya no puede
+ * comparar lo que ve aqui con lo que ve alla. Si algun dia se vuelve a
+ * intentar, que sea como una opcion aparte y no como el comportamiento normal.
  */
 'use strict';
 
 window.Monitor = window.Monitor || {};
 window.Monitor.Espectrograma = (function () {
 
-  // Tamano de la ventana de analisis. 2048 muestras a 44.1 kHz son 46 ms y
-  // ~21.5 Hz de resolucion. Es el compromiso tiempo/frecuencia: subirlo afina
-  // las bandas pero emborrona los chasquidos, que son transitorios de pocos
-  // milisegundos; bajarlo hace lo contrario.
-  //
-  // Se subio de 1024 a 2048 porque a 43 Hz por bin la zona baja del eje
-  // logaritmico salia en bandas gruesas y borrosas.
-  const N_FFT = 2048;
+  /* Todos estos valores son los de las preferencias de Audacity
+     (Spectrograms), con sus mismos nombres, para que sean comparables perilla
+     a perilla con lo que se ve alla. */
 
-  /* --- contraste ---
-   *
-   * El negro se ancla al PISO DE RUIDO del propio clip, no al pico.
-   *
-   * Con un rango fijo bajo el pico (lo que habia antes: pico-70 dB), una
-   * grabacion real salia como una manta morada uniforme: el ruido de fondo del
-   * hidrofono caia en mitad del rango, ocupaba casi toda la imagen y se comia
-   * los chasquidos, que es justo lo que se viene a ver. En un tono sintetico no
-   * se notaba, porque ahi el "fondo" es silencio digital y no ruido real.
-   */
-  // Punto de negro: percentil del residuo que queda tras aplanar el piso de
-  // ruido. Por encima del 50 % a proposito, para que el moteado del ruido de
-  // fondo -- que ocupa casi toda la imagen -- caiga del lado oscuro.
-  const PERCENTIL_NEGRO = 0.78;
+  // "Window size". El default de Audacity. A 44.1 kHz son 23 ms y ~43 Hz por
+  // bin: el compromiso tiempo/frecuencia habitual para ver chasquidos.
+  const N_FFT = 1024;
 
-  // Ancho del contraste en dB por encima de ese punto. Es FIJO y no otro
-  // percentil: tras el aplanado la escala ya esta normalizada, asi que un
-  // ancho fijo hace que dos clips distintos se vean con el mismo criterio y se
-  // puedan comparar de un vistazo. Con un percentil, cada clip se estiraba a su
-  // propio rango y uno tranquilo salia tan "lleno" como uno con actividad.
-  //
-  // 14 dB es lo que separa el ruido de fondo de un chasquido: mas ancho y los
-  // chasquidos salen apagados, mas estrecho y el propio ruido satura.
-  const RANGO_DB = 14;
+  // "Gain" y "Range", en dB. El nivel se mide en dBFS (0 dB = fondo de escala)
+  // y se pinta la franja que va de -(Range) a 0 tras sumarle el Gain. Son las
+  // dos perillas que se tocan en Audacity cuando una grabacion se ve muy
+  // apagada o muy saturada, y aqui significan exactamente lo mismo:
+  //   mas GAIN  -> todo mas brillante (util con hidrofonos, que graban bajo)
+  //   mas RANGE -> mas niveles visibles, imagen mas suave y con mas fondo
+  const GAIN_DB = 20;
+  const RANGE_DB = 80;
 
-  // Banda que se muestra.
-  //
-  // El tope coincide con MEL_FMAX_HZ de ../Modelo/config.py y con el Nyquist
-  // real de estas grabaciones (44.1 kHz / 2 = 22050).
-  //
-  // El piso NO coincide con MEL_FMIN_HZ (50 Hz): esta vista es para el ojo, no
-  // para el modelo. En escala logaritmica el tramo 50-500 Hz se lleva casi un
-  // tercio de la altura para mostrar la zona donde la FFT tiene MENOS
-  // resolucion, asi que se veia como una mancha gruesa que aplastaba todo lo
-  // demas. Cortando en 500 Hz, la banda util ocupa la imagen entera.
-  const F_MIN = 500;
+  // "Minimum/Maximum Frequency", en Hz, sobre eje LINEAL como en Audacity.
+  // El tope se recorta al Nyquist real del archivo (22050 Hz a 44.1 kHz).
+  const F_MIN = 0;
   const F_MAX = 20000;
 
   /* --- FFT ---
@@ -144,90 +126,26 @@ window.Monitor.Espectrograma = (function () {
       fft(re, im);
       for (let k = 0; k < bins; k++) {
         const p = re[k] * re[k] + im[k] * im[k];
-        // +1e-12 para que el log de un bin exactamente en cero no de -Infinity
-        // y contamine el maximo y la normalizacion.
-        magnitudes[col * bins + k] = 10 * Math.log10(p + 1e-12);
+        // A dBFS: 0 dB es fondo de escala, como en Audacity. El factor 4/N
+        // compensa la ganancia coherente de la ventana Hann (0.5) y el reparto
+        // de la energia de un tono real entre las frecuencias + y -, de modo
+        // que una senoide de amplitud 1.0 marque 0 dB y no un numero arbitrario.
+        // El +1e-12 evita que un bin exactamente en cero de -Infinity.
+        magnitudes[col * bins + k] =
+          20 * Math.log10(4 * Math.sqrt(p) / N_FFT + 1e-12);
       }
     }
 
-    aplanarRuido(magnitudes, columnas, bins);
-    const { piso, techo } = limites(magnitudes);
-    return { magnitudes, columnas, bins, piso, techo, sr: buffer.sampleRate,
+    return { magnitudes, columnas, bins, sr: buffer.sampleRate,
              duracion: buffer.duration };
   }
 
-  /* --- aplanado del piso de ruido ---
-   *
-   * A cada banda de frecuencia se le resta su propio nivel de fondo, en vez de
-   * usar un unico punto de negro para toda la imagen.
-   *
-   * Por que hace falta: en estas grabaciones el piso de ruido NO esta al mismo
-   * nivel en todas las frecuencias -- hay mucha mas energia en los graves. Con
-   * un solo umbral global, o los graves salen encendidos (la manta morada) o
-   * los agudos salen en negro y se pierde lo que pasa ahi.
-   *
-   * El detalle que importa: el perfil se SUAVIZA en frecuencia antes de
-   * restarlo. Restando el perfil crudo, un tono continuo como el del aireador
-   * se borraria a si mismo, porque el es su propio nivel de fondo en esa
-   * banda. Suavizado sobre una ventana ancha, la pendiente del ruido -- que es
-   * ancha -- se va, y un pico estrecho sobrevive.
-   *
-   * Se usa la MEDIANA y no la media porque los chasquidos son picos raros y
-   * muy fuertes: la media los absorberia y subiria el fondo justo donde hay
-   * senal, que es lo contrario de lo que se busca.
-   */
-  const SUAVIZADO_BINS = 41;   // ancho del suavizado del perfil, en bins
-
-  function aplanarRuido(magnitudes, columnas, bins) {
-    const perfil = new Float32Array(bins);
-    const paso = Math.max(1, Math.floor(columnas / 240));   // basta una muestra
-    const cuantas = Math.ceil(columnas / paso);
-    const col = new Float32Array(cuantas);
-
-    for (let k = 0; k < bins; k++) {
-      for (let c = 0, j = 0; c < columnas; c += paso, j++) col[j] = magnitudes[c * bins + k];
-      const orden = col.slice().sort();
-      perfil[k] = orden[orden.length >> 1];
-    }
-
-    // Media movil sobre el perfil. Se acumula la suma para que el coste no
-    // dependa del ancho de la ventana.
-    const suave = new Float32Array(bins);
-    const mitad = SUAVIZADO_BINS >> 1;
-    let suma = 0;
-    for (let k = 0; k < Math.min(mitad, bins); k++) suma += perfil[k];
-    for (let k = 0, dentro = Math.min(mitad, bins); k < bins; k++) {
-      const entra = k + mitad, sale = k - mitad - 1;
-      if (entra < bins) { suma += perfil[entra]; dentro++; }
-      if (sale >= 0) { suma -= perfil[sale]; dentro--; }
-      suave[k] = suma / dentro;
-    }
-
-    for (let c = 0; c < columnas; c++) {
-      const base = c * bins;
-      for (let k = 0; k < bins; k++) magnitudes[base + k] -= suave[k];
-    }
-  }
-
-  /* Percentiles de la matriz, sobre una muestra. Ordenar los ~740k valores
-     completos no aporta precision util para elegir un punto de negro, y si
-     cuesta bastante mas; con uno de cada 7 el percentil no se mueve. */
-  function limites(magnitudes) {
-    const paso = 7;
-    const muestra = new Float32Array(Math.ceil(magnitudes.length / paso));
-    for (let i = 0, j = 0; i < magnitudes.length; i += paso, j++) muestra[j] = magnitudes[i];
-    muestra.sort();
-
-    const piso = muestra[Math.min(muestra.length - 1,
-                         Math.floor(PERCENTIL_NEGRO * (muestra.length - 1)))];
-    return { piso, techo: piso + RANGO_DB };
-  }
-
   /* --- color ---
-     Aproximacion de la paleta "magma": negro -> morado -> naranja -> claro.
-     Se usa una secuencial y perceptualmente ordenada a proposito: con un
-     arcoiris, saltos de color que no corresponden a saltos de energia hacen
-     ver bandas donde no las hay. */
+     Negro -> morado -> rojo -> naranja -> claro, que es el recorrido del
+     esquema por defecto de Audacity y tambien el de la paleta "magma".
+     Secuencial y perceptualmente ordenada a proposito: con un arcoiris, saltos
+     de color que no corresponden a saltos de energia hacen ver bandas donde no
+     las hay. */
   const PALETA = [
     [0, 0, 4], [40, 11, 84], [101, 21, 110], [159, 42, 99],
     [212, 72, 66], [245, 125, 21], [252, 194, 71], [252, 253, 191],
@@ -252,39 +170,34 @@ window.Monitor.Espectrograma = (function () {
     const ctx = canvas.getContext('2d');
     const img = ctx.createImageData(ancho, alto);
     const nyquist = datos.sr / 2;
-    const logMin = Math.log(F_MIN), logMax = Math.log(Math.min(F_MAX, nyquist));
+    const fMax = Math.min(F_MAX, nyquist);
 
-    // El eje de frecuencia es LOGARITMICO. En lineal, la banda del aireador y
-    // los chasquidos -- que viven en los primeros kHz -- quedarian aplastados
-    // en la franja de abajo y los 15 kHz vacios ocuparian media imagen.
-    //
-    // Cada fila de pixeles cubre un RANGO de bins, y arriba del eje ese rango
-    // es ancho (cerca de 20 kHz, una fila abarca varios cientos de Hz). Antes
-    // se tomaba solo el bin mas cercano y se tiraba el resto: un tono que
-    // cayera en un bin no muestreado desaparecia, y al mover una fila
-    // reaparecia -- lineas que parpadean y se cortan sin motivo. Ahora se toma
-    // el MAXIMO del rango, que es lo que conserva visible un tono estrecho.
-    const hzDeFila = y => Math.exp(logMin + (logMax - logMin) * (1 - y / (alto - 1)));
+    // Eje de frecuencia LINEAL, como el de Audacity por defecto.
+    const hzDeFila = y => F_MIN + (fMax - F_MIN) * (1 - y / (alto - 1));
     const binDeHz = hz => Math.max(0, Math.min(datos.bins - 1,
                                    Math.round(hz / nyquist * datos.bins)));
 
     for (let y = 0; y < alto; y++) {
-      // y=0 es arriba y ahi va la frecuencia MAS ALTA, como en cualquier
-      // espectrograma. Los limites del rango son los puntos medios hacia las
-      // filas vecinas, para que las franjas se toquen sin solaparse.
-      const hzArriba = hzDeFila(Math.max(0, y - 0.5));
-      const hzAbajo = hzDeFila(Math.min(alto - 1, y + 0.5));
-      const desde = binDeHz(hzAbajo);
-      const hasta = Math.max(desde, binDeHz(hzArriba));
+      // y=0 es arriba y ahi va la frecuencia MAS ALTA. Los limites de cada
+      // franja son los puntos medios hacia las filas vecinas, para que se
+      // toquen sin solaparse.
+      const desde = binDeHz(hzDeFila(Math.min(alto - 1, y + 0.5)));
+      const hasta = Math.max(desde, binDeHz(hzDeFila(Math.max(0, y - 0.5))));
+      const cuantos = hasta - desde + 1;
 
       for (let x = 0; x < ancho; x++) {
         const base = x * datos.bins;
-        let db = -Infinity;
-        for (let k = desde; k <= hasta; k++) {
-          const v = datos.magnitudes[base + k];
-          if (v > db) db = v;
-        }
-        const [r, g, b] = color((db - datos.piso) / (datos.techo - datos.piso));
+        // PROMEDIO de los bins que caen en la fila, no el maximo. Es lo que
+        // hace Audacity, y promediar atenua el moteado del ruido; quedarse con
+        // el maximo lo realza, porque de cada grupo elige siempre el pico.
+        let suma = 0;
+        for (let k = desde; k <= hasta; k++) suma += datos.magnitudes[base + k];
+
+        // Mapeo de Audacity: al nivel en dBFS se le suma el Gain y se estira
+        // la franja [-Range, 0] sobre la paleta. Lo que quede por debajo de
+        // -Range es fondo; lo que pase de 0, satura.
+        const db = suma / cuantos + GAIN_DB;
+        const [r, g, b] = color((db + RANGE_DB) / RANGE_DB);
         const p = (y * ancho + x) * 4;
         img.data[p] = r; img.data[p + 1] = g; img.data[p + 2] = b; img.data[p + 3] = 255;
       }
@@ -297,14 +210,14 @@ window.Monitor.Espectrograma = (function () {
      estira por CSS para ocupar el ancho disponible, y un texto pintado dentro
      se estiraria con el. */
   function etiquetasHz() {
-    return [500, 1000, 2000, 5000, 10000, 20000]
+    // Marcas repartidas por igual, que es lo natural en un eje lineal.
+    return [0, 4000, 8000, 12000, 16000, 20000]
       .filter(hz => hz >= F_MIN && hz <= F_MAX)
-      .map(hz => {
-        const logMin = Math.log(F_MIN), logMax = Math.log(F_MAX);
-        const frac = (Math.log(hz) - logMin) / (logMax - logMin);
-        return { hz, texto: hz >= 1000 ? (hz / 1000) + 'k' : String(hz),
-                 arribaPct: (1 - frac) * 100 };
-      });
+      .map(hz => ({
+        hz,
+        texto: hz >= 1000 ? (hz / 1000) + 'k' : String(hz),
+        arribaPct: (1 - (hz - F_MIN) / (F_MAX - F_MIN)) * 100,
+      }));
   }
 
   /* --- API ---
