@@ -9,6 +9,25 @@
    desplazada, la dejaba fuera de pantalla mientras sonaba.
 
    La logica va en static/comun.js (Monitor.crearReproductor). #}
+
+{# Espectrograma del clip cargado. Va ENCIMA de la barra y dentro del mismo
+   contenedor fijo, para que se despliegue hacia arriba sin tapar el
+   reproductor ni empujar la tabla. Nace oculto: solo se calcula si lo pides,
+   porque son ~30 s de audio pasados por la FFT en el navegador.
+
+   La logica va en static/espectrograma.js (Monitor.Espectrograma). #}
+<div class="espectro" id="espectro-panel" hidden>
+  <div class="espectro-lienzo">
+    {# Alto fijo en atributo (no en CSS): es la resolucion real en pixeles del
+       bitmap. El ancho lo fija el JS con el numero de columnas calculadas, y
+       CSS lo estira al ancho disponible. #}
+    <canvas id="espectro-canvas" height="220"></canvas>
+    <div class="espectro-cursor" id="espectro-cursor"></div>
+    <div class="espectro-estado" id="espectro-estado" hidden></div>
+  </div>
+  <div class="espectro-eje" id="espectro-eje" title="Frecuencia (escala logaritmica)"></div>
+</div>
+
 <div class="reproductor" id="reproductor">
   <span class="rep-archivo rep-vacio" id="rep-archivo">Pulsa &#9654; en una fila para escuchar el clip</span>
   <audio id="audio" controls preload="none"></audio>
@@ -22,5 +41,7 @@
       {% endfor %}
     </select>
   </label>
+  <button type="button" id="espectro-toggle" class="rep-boton"
+          title="Ver el espectrograma del clip cargado">Espectrograma</button>
   <button type="button" id="rep-cerrar" title="Vaciar el reproductor">&times;</button>
 </div>

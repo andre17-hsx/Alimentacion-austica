@@ -145,6 +145,9 @@
     </div>
   </main>
 
+  {# espectrograma.js va ANTES de comun.js: crearReproductor lo busca en
+     Monitor.Espectrograma al construirse, y si no esta, se salta el panel. #}
+  <script src="{{ url_for('static', filename='espectrograma.js') }}"></script>
   <script src="{{ url_for('static', filename='comun.js') }}"></script>
   <script>
     'use strict';

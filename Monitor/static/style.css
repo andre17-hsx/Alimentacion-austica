@@ -659,3 +659,104 @@ th.col-audio { text-align: right; }
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+
+/* --- espectrograma ---
+   Panel desplegable anclado justo encima de la barra del reproductor. Comparte
+   su `position: fixed` y su z-index para que los dos se muevan como una sola
+   pieza y ninguno tape al otro. */
+.espectro {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 51px;              /* alto de .reproductor: se apoya sobre ella */
+  z-index: 20;
+  display: flex;
+  gap: 6px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--borde);
+  background: var(--panel-alt);
+  box-shadow: 0 -2px 8px rgba(0, 0, 0, .06);
+}
+.espectro[hidden] { display: none; }
+
+.espectro-lienzo {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 0;            /* sin esto el canvas deja un hueco de baseline */
+}
+/* El bitmap se calcula a la resolucion que fija el JS y CSS lo estira al ancho
+   disponible. El alto se respeta tal cual para no deformar la imagen mas de lo
+   necesario. */
+#espectro-canvas {
+  width: 100%;
+  height: 220px;
+  display: block;
+  border-radius: 3px;
+  background: #000004;       /* el extremo oscuro de la paleta, mientras carga */
+  cursor: crosshair;
+}
+
+/* Cabezal de reproduccion. `pointer-events: none` para que el click lo reciba
+   el canvas de abajo y siga sirviendo para saltar de instante. */
+.espectro-cursor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(255, 255, 255, .85);
+  box-shadow: 0 0 3px rgba(0, 0, 0, .8);
+  pointer-events: none;
+}
+
+.espectro-estado {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #e2e8f0;
+  background: rgba(0, 0, 4, .8);
+  border-radius: 3px;
+}
+.espectro-estado[hidden] { display: none; }
+
+/* Eje de frecuencia. Va fuera del canvas para no estirarse con el; cada marca
+   se posiciona por porcentaje, que es como las calcula el JS. */
+.espectro-eje {
+  position: relative;
+  flex: 0 0 34px;
+  height: 220px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--texto-tenue);
+}
+.espectro-eje span {
+  position: absolute;
+  right: 0;
+  transform: translateY(-50%);
+  white-space: nowrap;
+}
+
+/* Boton de la barra del reproductor (hoy solo el del espectrograma). */
+.rep-boton {
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  font-size: 11px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: .5px;
+  color: var(--texto-medio);
+  background: var(--panel);
+  border: 1px solid var(--borde-fuerte);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.rep-boton:hover { border-color: var(--texto-tenue); color: var(--texto); }
+.rep-boton.activo {
+  color: #fff;
+  background: var(--texto-medio);
+  border-color: var(--texto-medio);
+}

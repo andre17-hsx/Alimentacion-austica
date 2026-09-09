@@ -1,0 +1,301 @@
+/* Espectrograma del clip que hay en el reproductor.
+ *
+ * Se dibuja ENTERO y de una vez, no en vivo mientras suena: la idea es mirar
+ * los 30 s completos y reconocer de un vistazo la banda del aireador o los
+ * chasquidos de alimentacion, que es como se revisan los audios a mano. Un
+ * analizador en tiempo real solo muestra el instante que se esta oyendo y
+ * obliga a escuchar el clip entero para ver su forma.
+ *
+ * Todo pasa en el navegador. El servidor sigue sirviendo el mismo .wav de
+ * /api/audio y no gana ninguna dependencia: el dashboard se puede seguir
+ * levantando con Flask + PyMySQL, sin numpy ni TensorFlow. Por eso la FFT esta
+ * escrita aqui a mano en vez de traer una libreria.
+ *
+ * Esto NO es lo que ve el modelo: es un espectrograma lineal en dB pensado para
+ * el ojo humano, con el eje de frecuencia logaritmico. Para la representacion
+ * exacta del modelo (mel de 128 bandas) esta /api/espectrograma.
+ */
+'use strict';
+
+window.Monitor = window.Monitor || {};
+window.Monitor.Espectrograma = (function () {
+
+  // Tamano de la ventana de analisis. 1024 muestras a 44.1 kHz son 23 ms y
+  // ~43 Hz de resolucion: suficiente para separar la banda del aireador, y
+  // corto como para no emborronar los chasquidos, que son transitorios muy
+  // breves. Subirlo afina en frecuencia pero difumina en tiempo.
+  const N_FFT = 1024;
+
+  // Rango dinamico que se pinta, en dB por debajo del pico del clip. Todo lo
+  // mas silencioso que esto queda en el color de fondo. 70 dB deja ver el
+  // ruido de fondo sin que la imagen se vuelva una mancha uniforme.
+  const RANGO_DB = 70;
+
+  // Banda que se muestra. Coincide a proposito con MEL_FMIN_HZ/MEL_FMAX_HZ de
+  // ../Modelo/config.py: si esta vista y la del modelo cubrieran bandas
+  // distintas, compararlas induciria a error.
+  const F_MIN = 50;
+  const F_MAX = 20000;
+
+  /* --- FFT ---
+     Cooley-Tukey radix-2 in-place sobre arreglos separados de parte real e
+     imaginaria. Solo se usa con N_FFT potencia de 2. */
+
+  function fft(re, im) {
+    const n = re.length;
+
+    // Reordenado bit-reverso: deja las muestras en el orden que la etapa
+    // iterativa de abajo espera encontrarlas.
+    for (let i = 1, j = 0; i < n; i++) {
+      let bit = n >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) {
+        let t = re[i]; re[i] = re[j]; re[j] = t;
+        t = im[i]; im[i] = im[j]; im[j] = t;
+      }
+    }
+
+    for (let largo = 2; largo <= n; largo <<= 1) {
+      const ang = -2 * Math.PI / largo;
+      const wRe = Math.cos(ang), wIm = Math.sin(ang);
+      for (let i = 0; i < n; i += largo) {
+        let curRe = 1, curIm = 0;
+        for (let j = 0; j < largo / 2; j++) {
+          const a = i + j, b = i + j + largo / 2;
+          const tRe = re[b] * curRe - im[b] * curIm;
+          const tIm = re[b] * curIm + im[b] * curRe;
+          re[b] = re[a] - tRe; im[b] = im[a] - tIm;
+          re[a] += tRe;        im[a] += tIm;
+          const nuevoRe = curRe * wRe - curIm * wIm;
+          curIm = curRe * wIm + curIm * wRe;
+          curRe = nuevoRe;
+        }
+      }
+    }
+  }
+
+  function hann(n) {
+    const w = new Float32Array(n);
+    for (let i = 0; i < n; i++) w[i] = 0.5 * (1 - Math.cos(2 * Math.PI * i / (n - 1)));
+    return w;
+  }
+
+  /* --- calculo ---
+     Devuelve una matriz de magnitudes en dB: `columnas` instantes por
+     N_FFT/2 bins de frecuencia. */
+  function calcular(buffer, columnas) {
+    // Mono: los hidrofonos son de un canal, pero si llegara un wav estereo se
+    // promedian en vez de descartar un canal en silencio.
+    const canales = buffer.numberOfChannels;
+    const n = buffer.length;
+    const señal = new Float32Array(n);
+    for (let c = 0; c < canales; c++) {
+      const datos = buffer.getChannelData(c);
+      for (let i = 0; i < n; i++) señal[i] += datos[i] / canales;
+    }
+
+    // El salto se elige para que salgan justo las columnas que caben en el
+    // canvas. Calcular muchas mas y luego tirarlas seria trabajo perdido, y en
+    // un clip de 30 s a 44.1 kHz eso son millones de operaciones de mas.
+    const salto = Math.max(1, Math.floor((n - N_FFT) / columnas));
+    const bins = N_FFT / 2;
+    const ventana = hann(N_FFT);
+    const magnitudes = new Float32Array(columnas * bins);
+    const re = new Float32Array(N_FFT), im = new Float32Array(N_FFT);
+    let pico = -Infinity;
+
+    for (let col = 0; col < columnas; col++) {
+      const inicio = col * salto;
+      for (let i = 0; i < N_FFT; i++) {
+        const m = inicio + i;
+        re[i] = m < n ? señal[m] * ventana[i] : 0;
+        im[i] = 0;
+      }
+      fft(re, im);
+      for (let k = 0; k < bins; k++) {
+        const p = re[k] * re[k] + im[k] * im[k];
+        // +1e-12 para que el log de un bin exactamente en cero no de -Infinity
+        // y contamine el maximo y la normalizacion.
+        const db = 10 * Math.log10(p + 1e-12);
+        magnitudes[col * bins + k] = db;
+        if (db > pico) pico = db;
+      }
+    }
+
+    return { magnitudes, columnas, bins, pico, sr: buffer.sampleRate,
+             duracion: buffer.duration };
+  }
+
+  /* --- color ---
+     Aproximacion de la paleta "magma": negro -> morado -> naranja -> claro.
+     Se usa una secuencial y perceptualmente ordenada a proposito: con un
+     arcoiris, saltos de color que no corresponden a saltos de energia hacen
+     ver bandas donde no las hay. */
+  const PALETA = [
+    [0, 0, 4], [40, 11, 84], [101, 21, 110], [159, 42, 99],
+    [212, 72, 66], [245, 125, 21], [252, 194, 71], [252, 253, 191],
+  ];
+
+  function color(t) {
+    const x = Math.max(0, Math.min(1, t)) * (PALETA.length - 1);
+    const i = Math.min(PALETA.length - 2, Math.floor(x));
+    const f = x - i;
+    const a = PALETA[i], b = PALETA[i + 1];
+    return [a[0] + (b[0] - a[0]) * f,
+            a[1] + (b[1] - a[1]) * f,
+            a[2] + (b[2] - a[2]) * f];
+  }
+
+  /* --- pintado --- */
+  function pintar(canvas, datos) {
+    const ancho = datos.columnas;
+    const alto = canvas.height;
+    canvas.width = ancho;
+
+    const ctx = canvas.getContext('2d');
+    const img = ctx.createImageData(ancho, alto);
+    const nyquist = datos.sr / 2;
+    const logMin = Math.log(F_MIN), logMax = Math.log(Math.min(F_MAX, nyquist));
+
+    // El eje de frecuencia es LOGARITMICO. En lineal, la banda del aireador y
+    // los chasquidos -- que viven en los primeros kHz -- quedarian aplastados
+    // en la franja de abajo y los 15 kHz vacios ocuparian media imagen.
+    for (let y = 0; y < alto; y++) {
+      // y=0 es arriba y ahi va la frecuencia MAS ALTA, como en cualquier
+      // espectrograma.
+      const frac = 1 - y / (alto - 1);
+      const hz = Math.exp(logMin + (logMax - logMin) * frac);
+      const bin = Math.min(datos.bins - 1, Math.round(hz / nyquist * datos.bins));
+      for (let x = 0; x < ancho; x++) {
+        const db = datos.magnitudes[x * datos.bins + bin];
+        const [r, g, b] = color((db - (datos.pico - RANGO_DB)) / RANGO_DB);
+        const p = (y * ancho + x) * 4;
+        img.data[p] = r; img.data[p + 1] = g; img.data[p + 2] = b; img.data[p + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  /* --- etiquetas del eje ---
+     Van en un elemento aparte y no dibujadas dentro del canvas: el canvas se
+     estira por CSS para ocupar el ancho disponible, y un texto pintado dentro
+     se estiraria con el. */
+  function etiquetasHz() {
+    return [100, 500, 1000, 5000, 10000, 20000]
+      .filter(hz => hz >= F_MIN && hz <= F_MAX)
+      .map(hz => {
+        const logMin = Math.log(F_MIN), logMax = Math.log(F_MAX);
+        const frac = (Math.log(hz) - logMin) / (logMax - logMin);
+        return { hz, texto: hz >= 1000 ? (hz / 1000) + 'k' : String(hz),
+                 arribaPct: (1 - frac) * 100 };
+      });
+  }
+
+  /* --- API ---
+   *
+   * `crear` devuelve un objeto con mostrar(id)/ocultar(). Decodifica el wav de
+   * /api/audio, que es el mismo que ya suena en el reproductor: se pide por id
+   * de fila, nunca por ruta.
+   */
+  function crear(opciones) {
+    const cfg = opciones || {};
+    const panel = document.getElementById('espectro-panel');
+    const canvas = document.getElementById('espectro-canvas');
+    const estado = document.getElementById('espectro-estado');
+    const ejeY = document.getElementById('espectro-eje');
+    const cursor = document.getElementById('espectro-cursor');
+    if (!panel || !canvas) return null;
+
+    let ctxAudio = null;
+    let idActual = null;
+    let peticion = 0;      // descarta respuestas de clips ya abandonados
+    let duracion = 0;
+
+    ejeY.innerHTML = etiquetasHz()
+      .map(e => `<span style="top:${e.arribaPct.toFixed(1)}%">${e.texto}</span>`)
+      .join('');
+
+    async function mostrar(id, texto) {
+      panel.hidden = false;
+
+      // Panel abierto sin clip: se puede dejar fijo desde el primer momento y
+      // que cada clip que se reproduzca se pinte solo, sin volver a pulsar.
+      if (id === null || id === undefined) {
+        peticion++;
+        idActual = null;
+        estado.hidden = false;
+        estado.textContent = 'Pulsa ▶ en una fila para ver su espectrograma';
+        return;
+      }
+
+      if (id === idActual) return;      // ya esta pintado
+      idActual = id;
+      const mio = ++peticion;
+
+      cursor.style.left = '0%';
+      estado.hidden = false;
+      estado.textContent = 'Calculando espectrograma' + (texto ? ' de ' + texto : '') + '...';
+
+      try {
+        // decodeAudioData funciona con el contexto suspendido, asi que esto no
+        // necesita un gesto del usuario ni interfiere con la cadena de
+        // reproduccion (que cuelga de su propio AudioContext).
+        if (!ctxAudio) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) throw new Error('este navegador no tiene Web Audio');
+          ctxAudio = new AC();
+        }
+        const resp = await fetch('/api/audio?id=' + encodeURIComponent(id));
+        if (!resp.ok) throw new Error('no se pudo descargar el clip');
+        const bruto = await resp.arrayBuffer();
+        const buffer = await ctxAudio.decodeAudioData(bruto);
+        if (mio !== peticion) return;   // el usuario ya cambio de clip
+
+        const columnas = Math.max(400, Math.min(1600, panel.clientWidth || 900));
+        const datos = calcular(buffer, columnas);
+        if (mio !== peticion) return;
+        duracion = datos.duracion;
+        pintar(canvas, datos);
+        estado.hidden = true;
+      } catch (e) {
+        if (mio !== peticion) return;
+        idActual = null;
+        estado.hidden = false;
+        estado.textContent = 'No se pudo dibujar el espectrograma: ' + e.message;
+      }
+    }
+
+    function ocultar() {
+      panel.hidden = true;
+    }
+
+    function limpiar() {
+      idActual = null;
+      peticion++;
+      duracion = 0;
+      cursor.style.left = '0%';
+      canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+    }
+
+    /* Cabezal de reproduccion. Se mueve con el <audio>, para poder relacionar
+       lo que se oye con lo que se ve -- que es justo lo que no da una imagen
+       suelta. */
+    function moverCursor(segundos) {
+      if (!duracion) return;
+      cursor.style.left = Math.max(0, Math.min(100, segundos / duracion * 100)) + '%';
+    }
+
+    /* Click en el espectrograma -> saltar a ese instante del audio. */
+    canvas.addEventListener('click', (ev) => {
+      if (!duracion || !cfg.onBuscar) return;
+      const caja = canvas.getBoundingClientRect();
+      cfg.onBuscar((ev.clientX - caja.left) / caja.width * duracion);
+    });
+
+    return { mostrar, ocultar, limpiar, moverCursor,
+             get visible() { return !panel.hidden; } };
+  }
+
+  return { crear };
+})();

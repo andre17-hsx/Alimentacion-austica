@@ -6,6 +6,12 @@
       "runtimeExecutable": "python",
       "runtimeArgs": ["Monitor/app.py"],
       "port": 5000
+    },
+    {
+      "name": "monitor-static",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "http.server", "8051", "--directory", "Monitor"],
+      "port": 8051
     }
   ]
 }

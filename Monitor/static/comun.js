@@ -68,6 +68,7 @@ window.Monitor = (function () {
    */
   const GANANCIA_POR_DEFECTO = 4;
   const CLAVE_GANANCIA = 'monitor_ganancia';
+  const CLAVE_ESPECTRO = 'monitor_espectrograma';
   const TEXTO_VACIO = 'Pulsa ▶ en una fila para escuchar el clip';
 
   function crearReproductor(opciones) {
@@ -76,8 +77,19 @@ window.Monitor = (function () {
     const etiqueta = document.getElementById('rep-archivo');
     const selGanancia = document.getElementById('ganancia');
     const cerrar = document.getElementById('rep-cerrar');
+    const botonEspectro = document.getElementById('espectro-toggle');
 
     let ctx = null, nodoGanancia = null;
+    let idActual = null, textoActual = '';
+
+    /* Espectrograma (static/espectrograma.js). Es opcional a proposito: si ese
+       script no esta cargado, el reproductor funciona igual que siempre. */
+    const espectro = (window.Monitor && window.Monitor.Espectrograma)
+      ? window.Monitor.Espectrograma.crear({
+          // Click en el espectrograma -> saltar a ese instante.
+          onBuscar(segundos) { audio.currentTime = segundos; },
+        })
+      : null;
 
     function gananciaGuardada() {
       const v = parseFloat(localStorage.getItem(CLAVE_GANANCIA));
@@ -124,7 +136,46 @@ window.Monitor = (function () {
       audio.load();                 // corta la descarga en curso
       etiqueta.textContent = TEXTO_VACIO;
       etiqueta.classList.add('rep-vacio');
+      idActual = null;
+      textoActual = '';
+      if (espectro) espectro.limpiar();
       if (cfg.onVaciar) cfg.onVaciar();
+    }
+
+    /* --- espectrograma ---
+       El boton recuerda su estado: quien revisa audios mirando la forma de la
+       senal lo quiere abierto para toda la sesion, no una vez por clip. */
+    if (espectro && botonEspectro) {
+      const sincronizarBoton = () => {
+        botonEspectro.classList.toggle('activo', espectro.visible);
+        botonEspectro.setAttribute('aria-pressed', String(espectro.visible));
+      };
+
+      botonEspectro.addEventListener('click', () => {
+        if (espectro.visible) {
+          espectro.ocultar();
+          localStorage.setItem(CLAVE_ESPECTRO, '0');
+        } else {
+          localStorage.setItem(CLAVE_ESPECTRO, '1');
+          // Sin clip cargado se abre vacio: asi el estado del boton no depende
+          // de si ya pulsaste play, y el siguiente clip se pinta solo.
+          if (idActual) espectro.mostrar(idActual, textoActual);
+          else espectro.mostrar(null, '');
+        }
+        sincronizarBoton();
+      });
+
+      if (localStorage.getItem(CLAVE_ESPECTRO) === '1') {
+        espectro.mostrar(null, '');
+        sincronizarBoton();
+      }
+
+      // El cabezal solo se mueve mientras el panel esta a la vista: recalcular
+      // un estilo cuatro veces por segundo contra un panel oculto es trabajo
+      // tirado.
+      audio.addEventListener('timeupdate', () => {
+        if (espectro.visible) espectro.moverCursor(audio.currentTime);
+      });
     }
 
     // Vacia, pero NO oculta: la barra es fija y desaparecerla dejaria un hueco
@@ -138,6 +189,11 @@ window.Monitor = (function () {
       cargar(id, texto) {
         etiqueta.textContent = texto || '';
         etiqueta.classList.remove('rep-vacio');
+        idActual = id;
+        textoActual = texto || '';
+        // Solo si el panel esta abierto: calcular la FFT de un clip que nadie
+        // esta mirando congelaria la pagina por nada en cada play.
+        if (espectro && espectro.visible) espectro.mostrar(id, textoActual);
         audio.src = '/api/audio?id=' + encodeURIComponent(id);
         // La cadena se monta aqui y no al cargar la pagina: los navegadores
         // solo dejan crear un AudioContext a partir de un gesto del usuario.
