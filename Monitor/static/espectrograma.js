@@ -29,10 +29,30 @@ window.Monitor.Espectrograma = (function () {
   // logaritmico salia en bandas gruesas y borrosas.
   const N_FFT = 2048;
 
-  // Rango dinamico que se pinta, en dB por debajo del pico del clip. Todo lo
-  // mas silencioso que esto queda en el color de fondo. 70 dB deja ver el
-  // ruido de fondo sin que la imagen se vuelva una mancha uniforme.
-  const RANGO_DB = 70;
+  /* --- contraste ---
+   *
+   * El negro se ancla al PISO DE RUIDO del propio clip, no al pico.
+   *
+   * Con un rango fijo bajo el pico (lo que habia antes: pico-70 dB), una
+   * grabacion real salia como una manta morada uniforme: el ruido de fondo del
+   * hidrofono caia en mitad del rango, ocupaba casi toda la imagen y se comia
+   * los chasquidos, que es justo lo que se viene a ver. En un tono sintetico no
+   * se notaba, porque ahi el "fondo" es silencio digital y no ruido real.
+   */
+  // Punto de negro: percentil del residuo que queda tras aplanar el piso de
+  // ruido. Por encima del 50 % a proposito, para que el moteado del ruido de
+  // fondo -- que ocupa casi toda la imagen -- caiga del lado oscuro.
+  const PERCENTIL_NEGRO = 0.78;
+
+  // Ancho del contraste en dB por encima de ese punto. Es FIJO y no otro
+  // percentil: tras el aplanado la escala ya esta normalizada, asi que un
+  // ancho fijo hace que dos clips distintos se vean con el mismo criterio y se
+  // puedan comparar de un vistazo. Con un percentil, cada clip se estiraba a su
+  // propio rango y uno tranquilo salia tan "lleno" como uno con actividad.
+  //
+  // 14 dB es lo que separa el ruido de fondo de un chasquido: mas ancho y los
+  // chasquidos salen apagados, mas estrecho y el propio ruido satura.
+  const RANGO_DB = 14;
 
   // Banda que se muestra.
   //
@@ -113,7 +133,6 @@ window.Monitor.Espectrograma = (function () {
     const ventana = hann(N_FFT);
     const magnitudes = new Float32Array(columnas * bins);
     const re = new Float32Array(N_FFT), im = new Float32Array(N_FFT);
-    let pico = -Infinity;
 
     for (let col = 0; col < columnas; col++) {
       const inicio = col * salto;
@@ -127,14 +146,81 @@ window.Monitor.Espectrograma = (function () {
         const p = re[k] * re[k] + im[k] * im[k];
         // +1e-12 para que el log de un bin exactamente en cero no de -Infinity
         // y contamine el maximo y la normalizacion.
-        const db = 10 * Math.log10(p + 1e-12);
-        magnitudes[col * bins + k] = db;
-        if (db > pico) pico = db;
+        magnitudes[col * bins + k] = 10 * Math.log10(p + 1e-12);
       }
     }
 
-    return { magnitudes, columnas, bins, pico, sr: buffer.sampleRate,
+    aplanarRuido(magnitudes, columnas, bins);
+    const { piso, techo } = limites(magnitudes);
+    return { magnitudes, columnas, bins, piso, techo, sr: buffer.sampleRate,
              duracion: buffer.duration };
+  }
+
+  /* --- aplanado del piso de ruido ---
+   *
+   * A cada banda de frecuencia se le resta su propio nivel de fondo, en vez de
+   * usar un unico punto de negro para toda la imagen.
+   *
+   * Por que hace falta: en estas grabaciones el piso de ruido NO esta al mismo
+   * nivel en todas las frecuencias -- hay mucha mas energia en los graves. Con
+   * un solo umbral global, o los graves salen encendidos (la manta morada) o
+   * los agudos salen en negro y se pierde lo que pasa ahi.
+   *
+   * El detalle que importa: el perfil se SUAVIZA en frecuencia antes de
+   * restarlo. Restando el perfil crudo, un tono continuo como el del aireador
+   * se borraria a si mismo, porque el es su propio nivel de fondo en esa
+   * banda. Suavizado sobre una ventana ancha, la pendiente del ruido -- que es
+   * ancha -- se va, y un pico estrecho sobrevive.
+   *
+   * Se usa la MEDIANA y no la media porque los chasquidos son picos raros y
+   * muy fuertes: la media los absorberia y subiria el fondo justo donde hay
+   * senal, que es lo contrario de lo que se busca.
+   */
+  const SUAVIZADO_BINS = 41;   // ancho del suavizado del perfil, en bins
+
+  function aplanarRuido(magnitudes, columnas, bins) {
+    const perfil = new Float32Array(bins);
+    const paso = Math.max(1, Math.floor(columnas / 240));   // basta una muestra
+    const cuantas = Math.ceil(columnas / paso);
+    const col = new Float32Array(cuantas);
+
+    for (let k = 0; k < bins; k++) {
+      for (let c = 0, j = 0; c < columnas; c += paso, j++) col[j] = magnitudes[c * bins + k];
+      const orden = col.slice().sort();
+      perfil[k] = orden[orden.length >> 1];
+    }
+
+    // Media movil sobre el perfil. Se acumula la suma para que el coste no
+    // dependa del ancho de la ventana.
+    const suave = new Float32Array(bins);
+    const mitad = SUAVIZADO_BINS >> 1;
+    let suma = 0;
+    for (let k = 0; k < Math.min(mitad, bins); k++) suma += perfil[k];
+    for (let k = 0, dentro = Math.min(mitad, bins); k < bins; k++) {
+      const entra = k + mitad, sale = k - mitad - 1;
+      if (entra < bins) { suma += perfil[entra]; dentro++; }
+      if (sale >= 0) { suma -= perfil[sale]; dentro--; }
+      suave[k] = suma / dentro;
+    }
+
+    for (let c = 0; c < columnas; c++) {
+      const base = c * bins;
+      for (let k = 0; k < bins; k++) magnitudes[base + k] -= suave[k];
+    }
+  }
+
+  /* Percentiles de la matriz, sobre una muestra. Ordenar los ~740k valores
+     completos no aporta precision util para elegir un punto de negro, y si
+     cuesta bastante mas; con uno de cada 7 el percentil no se mueve. */
+  function limites(magnitudes) {
+    const paso = 7;
+    const muestra = new Float32Array(Math.ceil(magnitudes.length / paso));
+    for (let i = 0, j = 0; i < magnitudes.length; i += paso, j++) muestra[j] = magnitudes[i];
+    muestra.sort();
+
+    const piso = muestra[Math.min(muestra.length - 1,
+                         Math.floor(PERCENTIL_NEGRO * (muestra.length - 1)))];
+    return { piso, techo: piso + RANGO_DB };
   }
 
   /* --- color ---
@@ -198,7 +284,7 @@ window.Monitor.Espectrograma = (function () {
           const v = datos.magnitudes[base + k];
           if (v > db) db = v;
         }
-        const [r, g, b] = color((db - (datos.pico - RANGO_DB)) / RANGO_DB);
+        const [r, g, b] = color((db - datos.piso) / (datos.techo - datos.piso));
         const p = (y * ancho + x) * 4;
         img.data[p] = r; img.data[p + 1] = g; img.data[p + 2] = b; img.data[p + 3] = 255;
       }
