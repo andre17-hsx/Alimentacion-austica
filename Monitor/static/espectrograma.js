@@ -31,9 +31,16 @@ window.Monitor.Espectrograma = (function () {
      (Spectrograms), con sus mismos nombres, para que sean comparables perilla
      a perilla con lo que se ve alla. */
 
-  // "Window size". El default de Audacity. A 44.1 kHz son 23 ms y ~43 Hz por
-  // bin: el compromiso tiempo/frecuencia habitual para ver chasquidos.
-  const N_FFT = 1024;
+  // "Tamano de ventana" y "Factor de relleno cero".
+  //
+  // Se analizan N_VENTANA muestras con ventana Hann, pero la FFT se hace sobre
+  // N_VENTANA * RELLENO_CERO puntos, rellenando el resto con ceros. El relleno
+  // NO agrega informacion -- la resolucion real la sigue fijando la ventana --
+  // pero interpola la curva entre bins, y eso es lo que quita el aspecto
+  // escalonado y deja la imagen suave.
+  const N_VENTANA = 2048;
+  const RELLENO_CERO = 2;
+  const N_FFT = N_VENTANA * RELLENO_CERO;
 
   // "Gain" y "Range", en dB. El nivel se mide en dBFS (0 dB = fondo de escala)
   // y se pinta la franja que va de -(Range) a 0 tras sumarle el Gain. Son las
@@ -44,10 +51,21 @@ window.Monitor.Espectrograma = (function () {
   const GAIN_DB = 20;
   const RANGE_DB = 80;
 
-  // "Minimum/Maximum Frequency", en Hz, sobre eje LINEAL como en Audacity.
-  // El tope se recorta al Nyquist real del archivo (22050 Hz a 44.1 kHz).
-  const F_MIN = 0;
+  // "Frecuencia minima / maxima", en Hz. El tope se recorta al Nyquist real
+  // del archivo (22050 Hz a 44.1 kHz).
+  //
+  // F_MIN es 1 y no 0 porque la escala mel se recorre en el eje mel, y aunque
+  // mel(0) existe, arrancar en 1 Hz es lo que hay configurado en Audacity.
+  const F_MIN = 1;
   const F_MAX = 20000;
+
+  /* --- escala MEL ---
+     La que usa Audacity en estas preferencias. Comprime los agudos y le da
+     mas alto a los graves y medios, que es donde vive lo que interesa aqui,
+     sin el estiramiento brutal que hace la escala logaritmica cerca de cero.
+     Formula estandar, la misma de Audacity. */
+  const aMel = hz => 2595 * Math.log10(1 + hz / 700);
+  const deMel = m => 700 * (Math.pow(10, m / 2595) - 1);
 
   /* --- FFT ---
      Cooley-Tukey radix-2 in-place sobre arreglos separados de parte real e
@@ -110,29 +128,37 @@ window.Monitor.Espectrograma = (function () {
     // El salto se elige para que salgan justo las columnas que caben en el
     // canvas. Calcular muchas mas y luego tirarlas seria trabajo perdido, y en
     // un clip de 30 s a 44.1 kHz eso son millones de operaciones de mas.
-    const salto = Math.max(1, Math.floor((n - N_FFT) / columnas));
+    const salto = Math.max(1, Math.floor((n - N_VENTANA) / columnas));
     const bins = N_FFT / 2;
-    const ventana = hann(N_FFT);
+    const ventana = hann(N_VENTANA);
     const magnitudes = new Float32Array(columnas * bins);
     const re = new Float32Array(N_FFT), im = new Float32Array(N_FFT);
 
     for (let col = 0; col < columnas; col++) {
       const inicio = col * salto;
-      for (let i = 0; i < N_FFT; i++) {
+      // Solo las primeras N_VENTANA posiciones llevan senal; el resto son los
+      // ceros del relleno, que hay que volver a poner en cada pasada porque el
+      // arreglo se reutiliza y la FFT anterior lo dejo escrito entero.
+      for (let i = 0; i < N_VENTANA; i++) {
         const m = inicio + i;
         re[i] = m < n ? señal[m] * ventana[i] : 0;
         im[i] = 0;
       }
+      re.fill(0, N_VENTANA);
+      im.fill(0, N_VENTANA);
+
       fft(re, im);
       for (let k = 0; k < bins; k++) {
         const p = re[k] * re[k] + im[k] * im[k];
-        // A dBFS: 0 dB es fondo de escala, como en Audacity. El factor 4/N
-        // compensa la ganancia coherente de la ventana Hann (0.5) y el reparto
-        // de la energia de un tono real entre las frecuencias + y -, de modo
-        // que una senoide de amplitud 1.0 marque 0 dB y no un numero arbitrario.
+        // A dBFS: 0 dB es fondo de escala, como en Audacity. El factor 4 sobre
+        // N_VENTANA -- la ventana, NO la longitud de la FFT -- compensa la
+        // ganancia coherente de Hann (0.5) y el reparto de la energia de un
+        // tono real entre las frecuencias + y -, de modo que una senoide de
+        // amplitud 1.0 marque 0 dB. Usar N_FFT aqui restaria 6 dB por cada
+        // duplicacion del relleno cero, que no cambia la senal en absoluto.
         // El +1e-12 evita que un bin exactamente en cero de -Infinity.
         magnitudes[col * bins + k] =
-          20 * Math.log10(4 * Math.sqrt(p) / N_FFT + 1e-12);
+          20 * Math.log10(4 * Math.sqrt(p) / N_VENTANA + 1e-12);
       }
     }
 
@@ -141,14 +167,19 @@ window.Monitor.Espectrograma = (function () {
   }
 
   /* --- color ---
-     Negro -> morado -> rojo -> naranja -> claro, que es el recorrido del
-     esquema por defecto de Audacity y tambien el de la paleta "magma".
-     Secuencial y perceptualmente ordenada a proposito: con un arcoiris, saltos
-     de color que no corresponden a saltos de energia hacen ver bandas donde no
-     las hay. */
+     Aproximacion del esquema "Color (Roseus)" de Audacity, muestreado en 9
+     puntos e interpolado: azul muy oscuro -> violeta -> magenta -> rojo ->
+     naranja -> crema. Es una aproximacion, no la tabla exacta de 256 entradas
+     de Audacity, asi que un tono concreto puede salir un pelo distinto; el
+     recorrido y el orden de claridad si son los mismos.
+
+     Se usa una paleta secuencial y perceptualmente ordenada a proposito: con
+     un arcoiris, saltos de color que no corresponden a saltos de energia hacen
+     ver bandas donde no las hay. */
   const PALETA = [
-    [0, 0, 4], [40, 11, 84], [101, 21, 110], [159, 42, 99],
-    [212, 72, 66], [245, 125, 21], [252, 194, 71], [252, 253, 191],
+    [4, 3, 27], [30, 10, 66], [62, 13, 98], [98, 17, 110],
+    [136, 25, 106], [176, 41, 92], [212, 68, 73], [238, 114, 58],
+    [250, 178, 96], [253, 231, 175],
   ];
 
   function color(t) {
@@ -172,8 +203,9 @@ window.Monitor.Espectrograma = (function () {
     const nyquist = datos.sr / 2;
     const fMax = Math.min(F_MAX, nyquist);
 
-    // Eje de frecuencia LINEAL, como el de Audacity por defecto.
-    const hzDeFila = y => F_MIN + (fMax - F_MIN) * (1 - y / (alto - 1));
+    // Eje de frecuencia en MEL: se reparte por igual el rango en mel, no en Hz.
+    const melMin = aMel(F_MIN), melMax = aMel(fMax);
+    const hzDeFila = y => deMel(melMin + (melMax - melMin) * (1 - y / (alto - 1)));
     const binDeHz = hz => Math.max(0, Math.min(datos.bins - 1,
                                    Math.round(hz / nyquist * datos.bins)));
 
@@ -210,13 +242,15 @@ window.Monitor.Espectrograma = (function () {
      estira por CSS para ocupar el ancho disponible, y un texto pintado dentro
      se estiraria con el. */
   function etiquetasHz() {
-    // Marcas repartidas por igual, que es lo natural en un eje lineal.
-    return [0, 4000, 8000, 12000, 16000, 20000]
+    // Las marcas se colocan segun su posicion en MEL, no en Hz: en este eje
+    // 10 kHz no cae a media altura sino bastante mas arriba.
+    const melMin = aMel(F_MIN), melMax = aMel(F_MAX);
+    return [100, 500, 1000, 2000, 5000, 10000, 20000]
       .filter(hz => hz >= F_MIN && hz <= F_MAX)
       .map(hz => ({
         hz,
         texto: hz >= 1000 ? (hz / 1000) + 'k' : String(hz),
-        arribaPct: (1 - (hz - F_MIN) / (F_MAX - F_MIN)) * 100,
+        arribaPct: (1 - (aMel(hz) - melMin) / (melMax - melMin)) * 100,
       }));
   }
 

@@ -622,15 +622,20 @@
        hidrofonos graban muy bajo y el <audio> solo ATENUA, asi que hay que
        multiplicar la senal por Web Audio. Aqui queda unicamente lo propio del
        dashboard: que reproducir tambien seleccione el clip. */
-    function reproducir(boton) {
-      const fila = boton.closest('tr');
+    /* Solo carga el audio. Separado de `reproducir` para que `seleccionar`
+       pueda usarlo sin volver a llamarse a si misma. */
+    function cargarEnReproductor(boton) {
       // El title de la celda de hora lleva el nombre completo del archivo; la
       // celda solo muestra el intervalo.
-      const celda = fila.querySelector('.col-hora');
+      const celda = boton.closest('tr').querySelector('.col-hora');
       reproductor.cargar(boton.dataset.id, celda ? celda.title || celda.textContent : '');
+    }
+
+    function reproducir(boton) {
+      cargarEnReproductor(boton);
       // Reproducir tambien selecciona: asi se ve cual es el clip que suena, en
       // la tabla y en el grafico, sin tener que pulsar dos veces.
-      seleccionar(fila.dataset.archivo, 'tabla', true);
+      seleccionar(boton.closest('tr').dataset.archivo, 'tabla', true);
     }
 
     /* --- copiar la ruta --- */
@@ -811,6 +816,28 @@
       // Al pulsar en la tabla no se desplaza la tabla: el usuario ya esta
       // mirando esa fila y moverle el scroll bajo el cursor desorienta.
       marcarFilaSeleccionada(origen === 'grafico');
+
+      // Seleccionar es tambien cargar el clip en el reproductor. Antes habia
+      // que pulsar ademas el boton de play, y en una revision se selecciona un
+      // clip tras otro para oirlos: era un clic de mas cada vez. `forzar` viene
+      // del propio boton de play, que ya cargo el audio; volver a cargarlo aqui
+      // cortaria la reproduccion que acaba de empezar.
+      if (!forzar) {
+        if (estado.seleccion) reproducirSeleccion();
+        else reproductor.vaciar();       // deseleccionar tambien apaga el audio
+      }
+    }
+
+    /* Carga en el reproductor el clip seleccionado, buscando su fila en la
+       pagina visible. Si no esta (se selecciono desde el grafico un clip de
+       otra pagina y la carga aun no llego), no se hace nada: el id de la fila
+       es lo unico que /api/audio acepta. */
+    function reproducirSeleccion() {
+      const fila = el.tbody.querySelector(
+        `tr[data-archivo="${(window.CSS && CSS.escape)
+          ? CSS.escape(estado.seleccion) : estado.seleccion}"]`);
+      const boton = fila && fila.querySelector('button.acc-play');
+      if (boton) cargarEnReproductor(boton);
     }
 
     async function refrescar() {
