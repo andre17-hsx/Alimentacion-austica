@@ -20,21 +20,31 @@
 window.Monitor = window.Monitor || {};
 window.Monitor.Espectrograma = (function () {
 
-  // Tamano de la ventana de analisis. 1024 muestras a 44.1 kHz son 23 ms y
-  // ~43 Hz de resolucion: suficiente para separar la banda del aireador, y
-  // corto como para no emborronar los chasquidos, que son transitorios muy
-  // breves. Subirlo afina en frecuencia pero difumina en tiempo.
-  const N_FFT = 1024;
+  // Tamano de la ventana de analisis. 2048 muestras a 44.1 kHz son 46 ms y
+  // ~21.5 Hz de resolucion. Es el compromiso tiempo/frecuencia: subirlo afina
+  // las bandas pero emborrona los chasquidos, que son transitorios de pocos
+  // milisegundos; bajarlo hace lo contrario.
+  //
+  // Se subio de 1024 a 2048 porque a 43 Hz por bin la zona baja del eje
+  // logaritmico salia en bandas gruesas y borrosas.
+  const N_FFT = 2048;
 
   // Rango dinamico que se pinta, en dB por debajo del pico del clip. Todo lo
   // mas silencioso que esto queda en el color de fondo. 70 dB deja ver el
   // ruido de fondo sin que la imagen se vuelva una mancha uniforme.
   const RANGO_DB = 70;
 
-  // Banda que se muestra. Coincide a proposito con MEL_FMIN_HZ/MEL_FMAX_HZ de
-  // ../Modelo/config.py: si esta vista y la del modelo cubrieran bandas
-  // distintas, compararlas induciria a error.
-  const F_MIN = 50;
+  // Banda que se muestra.
+  //
+  // El tope coincide con MEL_FMAX_HZ de ../Modelo/config.py y con el Nyquist
+  // real de estas grabaciones (44.1 kHz / 2 = 22050).
+  //
+  // El piso NO coincide con MEL_FMIN_HZ (50 Hz): esta vista es para el ojo, no
+  // para el modelo. En escala logaritmica el tramo 50-500 Hz se lleva casi un
+  // tercio de la altura para mostrar la zona donde la FFT tiene MENOS
+  // resolucion, asi que se veia como una mancha gruesa que aplastaba todo lo
+  // demas. Cortando en 500 Hz, la banda util ocupa la imagen entera.
+  const F_MIN = 500;
   const F_MAX = 20000;
 
   /* --- FFT ---
@@ -161,14 +171,33 @@ window.Monitor.Espectrograma = (function () {
     // El eje de frecuencia es LOGARITMICO. En lineal, la banda del aireador y
     // los chasquidos -- que viven en los primeros kHz -- quedarian aplastados
     // en la franja de abajo y los 15 kHz vacios ocuparian media imagen.
+    //
+    // Cada fila de pixeles cubre un RANGO de bins, y arriba del eje ese rango
+    // es ancho (cerca de 20 kHz, una fila abarca varios cientos de Hz). Antes
+    // se tomaba solo el bin mas cercano y se tiraba el resto: un tono que
+    // cayera en un bin no muestreado desaparecia, y al mover una fila
+    // reaparecia -- lineas que parpadean y se cortan sin motivo. Ahora se toma
+    // el MAXIMO del rango, que es lo que conserva visible un tono estrecho.
+    const hzDeFila = y => Math.exp(logMin + (logMax - logMin) * (1 - y / (alto - 1)));
+    const binDeHz = hz => Math.max(0, Math.min(datos.bins - 1,
+                                   Math.round(hz / nyquist * datos.bins)));
+
     for (let y = 0; y < alto; y++) {
       // y=0 es arriba y ahi va la frecuencia MAS ALTA, como en cualquier
-      // espectrograma.
-      const frac = 1 - y / (alto - 1);
-      const hz = Math.exp(logMin + (logMax - logMin) * frac);
-      const bin = Math.min(datos.bins - 1, Math.round(hz / nyquist * datos.bins));
+      // espectrograma. Los limites del rango son los puntos medios hacia las
+      // filas vecinas, para que las franjas se toquen sin solaparse.
+      const hzArriba = hzDeFila(Math.max(0, y - 0.5));
+      const hzAbajo = hzDeFila(Math.min(alto - 1, y + 0.5));
+      const desde = binDeHz(hzAbajo);
+      const hasta = Math.max(desde, binDeHz(hzArriba));
+
       for (let x = 0; x < ancho; x++) {
-        const db = datos.magnitudes[x * datos.bins + bin];
+        const base = x * datos.bins;
+        let db = -Infinity;
+        for (let k = desde; k <= hasta; k++) {
+          const v = datos.magnitudes[base + k];
+          if (v > db) db = v;
+        }
         const [r, g, b] = color((db - (datos.pico - RANGO_DB)) / RANGO_DB);
         const p = (y * ancho + x) * 4;
         img.data[p] = r; img.data[p + 1] = g; img.data[p + 2] = b; img.data[p + 3] = 255;
@@ -182,7 +211,7 @@ window.Monitor.Espectrograma = (function () {
      estira por CSS para ocupar el ancho disponible, y un texto pintado dentro
      se estiraria con el. */
   function etiquetasHz() {
-    return [100, 500, 1000, 5000, 10000, 20000]
+    return [500, 1000, 2000, 5000, 10000, 20000]
       .filter(hz => hz >= F_MIN && hz <= F_MAX)
       .map(hz => {
         const logMin = Math.log(F_MIN), logMax = Math.log(F_MAX);
