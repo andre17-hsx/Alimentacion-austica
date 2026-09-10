@@ -382,8 +382,8 @@ window.Monitor.Espectrograma = (function () {
       ctx.textAlign = 'center';
       ctx.fillText(etiqueta, (x0 + x1) / 2, 14);
     };
-    sombrear(REFERENCE_BAND_HZ, 'rgba(120,140,255,.16)', 'referencia 1–3 kHz');
-    sombrear(CLICK_BAND_HZ, 'rgba(255,190,80,.16)', 'clicks 5–12 kHz');
+    sombrear(REFERENCE_BAND_HZ, 'rgba(120,140,255,.16)', 'fondo de comparación 1–3 kHz');
+    sombrear(CLICK_BAND_HZ, 'rgba(255,190,80,.16)', 'clicks del camarón 5–12 kHz');
 
     // Rejilla de frecuencias, con etiquetas dentro del canvas. Como el ancho
     // del canvas es el ancho real en pixeles, el texto no se estira.
@@ -693,7 +693,7 @@ window.Monitor.Espectrograma = (function () {
                          + `<span style="top:98%">${dbLo.toFixed(0)}</span>`;
           const signo = e.ratioDb >= 0 ? '+' : '';
           if (rango) rango.textContent =
-            `ratio_db ${signo}${e.ratioDb.toFixed(2)} dB (clicks 5–12 kHz / referencia 1–3 kHz) · Welch ${e.segmentos} segmentos`;
+            `ratio_db ${signo}${e.ratioDb.toFixed(2)} dB = clicks del camarón (5–12 kHz) frente al fondo de comparación (1–3 kHz)`;
         }
         estado.hidden = true;
       } catch (e) {
