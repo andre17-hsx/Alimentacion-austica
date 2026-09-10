@@ -177,3 +177,100 @@ class TestCache:
         assert set(meta) >= {"min", "max", "frames", "mels", "fmin_hz", "fmax_hz", "frame_s"}
         assert meta["mels"] == N_MELS
         assert meta["min"] < meta["max"]
+
+
+class TestConstantesDelFrontend:
+    """static/espectrograma.js calcula ratio_db y la kurtosis en el navegador
+    con constantes copiadas de ../Modelo/config.py. No pueden importarse desde
+    JS, asi que este test lee el archivo y comprueba que siguen iguales: si
+    alguien cambia una banda en config.py y no aqui, el numero del grafico
+    dejaria de ser el que ve la red, en silencio."""
+
+    @pytest.fixture
+    def js(self):
+        import os
+        ruta = os.path.join(os.path.dirname(__file__), "..", "static", "espectrograma.js")
+        with open(ruta, encoding="utf-8") as fh:
+            return fh.read()
+
+    def _lista(self, js, nombre):
+        import re
+        m = re.search(rf"const {nombre} = \[(\d+),\s*(\d+)\];", js)
+        assert m, f"no encuentro `const {nombre} = [a, b];` en espectrograma.js"
+        return (int(m.group(1)), int(m.group(2)))
+
+    def _numero(self, js, nombre):
+        import re
+        m = re.search(rf"const {nombre} = (\d+);", js)
+        assert m, f"no encuentro `const {nombre} = n;` en espectrograma.js"
+        return int(m.group(1))
+
+    def test_bandas_de_ratio_db(self, js):
+        from config import CLICK_BAND_HZ, REFERENCE_BAND_HZ
+        assert self._lista(js, "CLICK_BAND_HZ") == tuple(CLICK_BAND_HZ)
+        assert self._lista(js, "REFERENCE_BAND_HZ") == tuple(REFERENCE_BAND_HZ)
+
+    def test_duracion_del_clip(self, js):
+        from config import CLIP_DURATION_S
+        assert self._numero(js, "CLIP_S") == int(CLIP_DURATION_S)
+
+    def test_nperseg_de_welch(self, js):
+        """feeding_intensity usa nperseg=min(4096, len(x)); el 4096 esta fijo
+        en su codigo, no en config, asi que se comprueba contra el fuente."""
+        import os, re
+        ruta = os.path.join(os.path.dirname(__file__), "..", "..", "Modelo",
+                            "data_pipeline", "feeding_intensity.py")
+        with open(ruta, encoding="utf-8") as fh:
+            fuente = fh.read()
+        m = re.search(r"nperseg = min\((\d+), len\(x\)\)", fuente)
+        assert m, "feeding_intensity.py cambio la forma de fijar nperseg"
+        assert self._numero(js, "WELCH_N") == int(m.group(1))
+
+
+def senal_de_referencia():
+    """30 s a 44.1 kHz: ruido gaussiano de 0.01, tono de 2 kHz de 0.02 y 60
+    clicks exponenciales de 2 ms y amplitud 0.5, con semilla fija. CUANTIZADA
+    a 16 bits como la deja un WAV, para que sea bit a bit lo que decodifica el
+    navegador. La usa tambien la pagina de prueba del frontend."""
+    sr, n = TARGET_SR, N_SAMPLES
+    rng = np.random.default_rng(7)
+    x = 0.01 * rng.standard_normal(n)
+    t = np.arange(n) / sr
+    x += 0.02 * np.sin(2 * np.pi * 2000 * t)
+    for k in range(60):
+        i = int(n * (k + 0.5) / 60)
+        largo = int(0.002 * sr)
+        x[i:i + largo] += 0.5 * np.exp(-np.arange(largo) / (0.0005 * sr)) * np.sign(rng.standard_normal(largo))
+    pcm = (np.clip(x, -1, 1) * 32767).astype("<i2")
+    return pcm.astype(np.float64) / 32768.0, pcm
+
+
+def referencias_del_modelo(x):
+    """kurtosis (como tf_features.clip_kurtosis) y ratio_db (como
+    feeding_intensity) de una senal, con el codigo del MODELO."""
+    from feeding_intensity import intensity_from_array
+    m = intensity_from_array(x, TARGET_SR)
+    d = x.astype(np.float32) - np.float32(x.mean())
+    var = float(np.mean(d * d)); m4 = float(np.mean(d ** 4))
+    kurt = max(0.0, m4 / max(var, 1e-12) ** 2 - 3.0)
+    return {"ratio_db": float(m["ratio_db"]), "kurtosis": kurt,
+            "click_rate_hz": float(m["click_rate_hz"])}
+
+
+class TestReferenciaParaElFrontend:
+    """static/espectrograma.js calcula kurtosis y ratio_db en el navegador. No
+    se puede importar JS desde aqui, asi que la comprobacion es en dos pasos:
+    este test fija los valores que da el codigo del modelo sobre una senal
+    conocida, y la pagina de prueba del frontend carga esa misma senal como
+    WAV y exige los mismos numeros."""
+
+    def test_valores_de_referencia(self):
+        x, _pcm = senal_de_referencia()
+        r = referencias_del_modelo(x)
+        print(f"\nREFERENCIA  ratio_db={r['ratio_db']:.4f}  kurtosis={r['kurtosis']:.3f}  "
+              f"click_rate_hz={r['click_rate_hz']:.2f}")
+        assert np.isfinite(r["ratio_db"]) and np.isfinite(r["kurtosis"])
+        # Con 60 clicks fuertes la kurtosis tiene que estar muy por encima de
+        # la de ruido gaussiano puro (0): si esto baja a un digito, la senal
+        # de referencia ya no ejercita lo que se quiere comparar.
+        assert r["kurtosis"] > 30

@@ -15,11 +15,18 @@
    reproductor ni empujar la tabla. Nace oculto: solo se calcula si lo pides,
    porque son ~30 s de audio pasados por la FFT en el navegador.
 
-   Tiene dos vistas del MISMO clip, y el mismo canvas las pinta:
+   Tiene cuatro vistas del MISMO clip, y el mismo canvas las pinta:
      - Audacity: para el ojo, con las preferencias de Audacity del equipo.
      - Modelo:   la entrada exacta de la red (log-mel de 128 bandas), que
                  llega de /api/espectrograma. Sirve para entender por que el
                  modelo dijo lo que dijo, no para revisar el audio.
+     - Onda:     forma de onda con la kurtosis del clip, calculada como la
+                 recibe la red. Hace visible la feature que separa picos de
+                 alimentacion del ruido denso de forrajeo.
+     - Espectro: espectro promedio (Welch, como feeding_intensity.py) con
+                 las dos bandas de ratio_db sombreadas y el valor calculado.
+                 Un tono ajeno dentro de la banda de referencia -- el modo de
+                 fallo documentado de ratio_db -- se ve como un pico ahi.
 
    La logica va en static/espectrograma.js (Monitor.Espectrograma). #}
 <div class="espectro" id="espectro-panel" hidden>
@@ -29,6 +36,10 @@
               title="Espectrograma para el ojo, con las preferencias de Audacity">Audacity</button>
       <button type="button" data-modo="modelo"
               title="Exactamente lo que recibe la red: log-mel de 128 bandas">Modelo</button>
+      <button type="button" data-modo="onda"
+              title="Forma de onda y kurtosis: picos aislados = alimentacion, ruido denso = forrajeo">Onda</button>
+      <button type="button" data-modo="espectro"
+              title="Espectro promedio con las dos bandas de ratio_db sombreadas">Espectro</button>
     </span>
     {# Rango de la escala de color de la vista Modelo (ln de la energia mel).
        Se muestra porque sin el no hay forma de saber si dos clips se estan

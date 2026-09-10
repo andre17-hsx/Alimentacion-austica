@@ -115,19 +115,61 @@ window.Monitor.Espectrograma = (function () {
     return w;
   }
 
-  /* --- calculo ---
-     Devuelve una matriz de magnitudes en dB: `columnas` instantes por
-     N_FFT/2 bins de frecuencia. */
-  function calcular(buffer, columnas) {
+  /* --- lectura del wav ---
+   *
+   * decodeAudioData REMUESTREA el audio a la frecuencia del AudioContext, que
+   * es la de la tarjeta de sonido (48 kHz en la mayoria de los equipos). Un
+   * clip a 44.1 kHz salia con 1 440 000 muestras en vez de 1 323 000, y con
+   * los clicks -- transitorios de 2 ms -- interpolados: la kurtosis daba 125
+   * donde el modelo ve 92, y ratio_db se corria 0.04 dB. Decodificando con un
+   * OfflineAudioContext creado A LA FRECUENCIA DEL ARCHIVO no hay remuestreo y
+   * las muestras son las mismas que lee audio_io.load_wav (int16 / 32768).
+   *
+   * Para saber esa frecuencia antes de decodificar se recorre el RIFF hasta el
+   * bloque "fmt ". Se recorre y no se lee en un desplazamiento fijo porque los
+   * exports de ULTRAMIX traen bloques de metadatos delante.
+   */
+  function frecuenciaDelWav(bytes) {
+    const v = new DataView(bytes);
+    if (bytes.byteLength < 12 || v.getUint32(0, false) !== 0x52494646) return null;  // "RIFF"
+    let pos = 12;
+    while (pos + 8 <= bytes.byteLength) {
+      const id = v.getUint32(pos, false), largo = v.getUint32(pos + 4, true);
+      if (id === 0x666d7420) return v.getUint32(pos + 12, true);                  // "fmt "
+      pos += 8 + largo + (largo & 1);                                             // los bloques van alineados a 2
+    }
+    return null;
+  }
+
+  async function decodificar(bytes) {
+    const sr = frecuenciaDelWav(bytes) || 44100;
+    // OfflineAudioContext no necesita gesto del usuario ni toca la cadena de
+    // reproduccion, y admite decodeAudioData igual que el contexto normal.
+    const ctx = new OfflineAudioContext(1, 1, sr);
+    return ctx.decodeAudioData(bytes);
+  }
+
+  /* --- senal mono ---
+     Una sola vez por clip; las cuatro vistas parten de aqui. */
+  function aMono(buffer) {
     // Mono: los hidrofonos son de un canal, pero si llegara un wav estereo se
     // promedian en vez de descartar un canal en silencio.
     const canales = buffer.numberOfChannels;
     const n = buffer.length;
-    const señal = new Float32Array(n);
+    const muestras = new Float32Array(n);
     for (let c = 0; c < canales; c++) {
       const datos = buffer.getChannelData(c);
-      for (let i = 0; i < n; i++) señal[i] += datos[i] / canales;
+      for (let i = 0; i < n; i++) muestras[i] += datos[i] / canales;
     }
+    return { muestras, sr: buffer.sampleRate, duracion: buffer.duration };
+  }
+
+  /* --- calculo ---
+     Devuelve una matriz de magnitudes en dB: `columnas` instantes por
+     N_FFT/2 bins de frecuencia. */
+  function calcular(senal, columnas) {
+    const señal = senal.muestras;
+    const n = señal.length;
 
     // El salto se elige para que salgan justo las columnas que caben en el
     // canvas. Calcular muchas mas y luego tirarlas seria trabajo perdido, y en
@@ -166,8 +208,209 @@ window.Monitor.Espectrograma = (function () {
       }
     }
 
-    return { magnitudes, columnas, bins, sr: buffer.sampleRate,
-             duracion: buffer.duration };
+    return { magnitudes, columnas, bins, sr: senal.sr, duracion: senal.duracion };
+  }
+
+  /* --- vista "Onda": forma de onda y kurtosis ---
+   *
+   * La kurtosis es una de las tres features auxiliares que recibe la red y la
+   * que resolvio un falso positivo documentado (eating=0.97 con kurtosis 46.9,
+   * frente a 397-708 en eating real). En la forma de onda se ve a ojo lo que
+   * ese numero mide: alimentacion = picos afilados y aislados sobre un fondo
+   * bajo; forrajeo de fondo = ruido denso sin picos.
+   *
+   * Se calcula IGUAL que tf_features.clip_kurtosis: Fisher (m4/var^2 - 3),
+   * recortada en 0, sobre la senal rellenada con ceros hasta CLIP_S segundos
+   * como hace pad_or_crop. Sin el relleno, un clip de 29.8 s daria un valor
+   * ligeramente distinto del que ve el modelo.
+   */
+  const CLIP_S = 30;   // CLIP_DURATION_S de ../Modelo/config.py
+
+  function calcularOnda(senal, columnas) {
+    const x = senal.muestras;
+    const nModelo = Math.round(CLIP_S * senal.sr);
+    const n = Math.min(x.length, nModelo);
+
+    // Momentos en doble precision: la varianza de un clip normal es ~1e-7 y
+    // elevarla al cuadrado en float32 pierde demasiado.
+    let suma = 0;
+    for (let i = 0; i < n; i++) suma += x[i];
+    const media = suma / nModelo;              // los ceros del relleno cuentan
+    let m2 = 0, m4 = 0, pico = 0;
+    for (let i = 0; i < n; i++) {
+      const d = x[i] - media, d2 = d * d;
+      m2 += d2; m4 += d2 * d2;
+      const a = Math.abs(x[i]);
+      if (a > pico) pico = a;
+    }
+    // Las muestras de relleno valen 0, asi que su desvio es -media.
+    const relleno = nModelo - n;
+    m2 += relleno * media * media;
+    m4 += relleno * media * media * media * media;
+    m2 /= nModelo; m4 /= nModelo;
+    const varSegura = Math.max(m2, 1e-12);
+    const kurtosis = Math.max(0, m4 / (varSegura * varSegura) - 3);
+
+    // Envolvente min/max por columna: es el oscilograma clasico, y con 30 s
+    // en ~1000 columnas cada una resume ~1300 muestras.
+    const mins = new Float32Array(columnas), maxs = new Float32Array(columnas);
+    const porCol = x.length / columnas;
+    for (let c = 0; c < columnas; c++) {
+      const ini = Math.floor(c * porCol), fin = Math.min(x.length, Math.floor((c + 1) * porCol));
+      let lo = Infinity, hi = -Infinity;
+      for (let i = ini; i < fin; i++) { if (x[i] < lo) lo = x[i]; if (x[i] > hi) hi = x[i]; }
+      mins[c] = lo === Infinity ? 0 : lo;
+      maxs[c] = hi === -Infinity ? 0 : hi;
+    }
+    return { mins, maxs, columnas, kurtosis, log1pKurtosis: Math.log1p(kurtosis),
+             pico, duracion: senal.duracion };
+  }
+
+  function pintarOnda(canvas, onda) {
+    canvas.width = onda.columnas;
+    const alto = canvas.height, medio = alto / 2;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#04031b';
+    ctx.fillRect(0, 0, canvas.width, alto);
+
+    // Escala vertical al pico del clip, no a +-1: los hidrofonos graban muy
+    // bajo y a escala fija la onda seria una raya. Lo que interesa es la
+    // FORMA (picos contra fondo), y esa no depende de la escala.
+    const escala = onda.pico > 0 ? (medio - 4) / onda.pico : 1;
+    ctx.fillStyle = 'rgb(212, 68, 73)';
+    for (let c = 0; c < onda.columnas; c++) {
+      const y1 = medio - onda.maxs[c] * escala, y2 = medio - onda.mins[c] * escala;
+      ctx.fillRect(c, Math.min(y1, y2), 1, Math.max(1, Math.abs(y2 - y1)));
+    }
+    ctx.fillStyle = 'rgba(255,255,255,.25)';
+    ctx.fillRect(0, Math.round(medio), canvas.width, 1);
+  }
+
+  /* --- vista "Espectro": espectro promedio y ratio_db ---
+   *
+   * ratio_db es otra feature auxiliar de la red: energia en la banda de los
+   * clicks (CLICK_BAND_HZ) contra una banda de referencia (REFERENCE_BAND_HZ),
+   * en dB. Es un cociente, y eso tiene un modo de fallo documentado
+   * (feeding_intensity.py): un tono de un equipo dentro de la banda de
+   * referencia hundio ratio_db a -6.6 dB en un clip con eating confirmado y
+   * 16 clicks/s. En este grafico ese tono es un pico dentro de la franja
+   * sombreada -- se ve al instante.
+   *
+   * Se calcula IGUAL que feeding_intensity.intensity_from_array: Welch con
+   * nperseg=4096, solape 50 %, Hann periodica y media restada por segmento
+   * (el detrend por defecto de scipy), sumando la PSD de cada banda. La
+   * constante de escala de la PSD se cancela en el cociente, asi que aqui se
+   * omite y la curva se muestra en dB relativos.
+   *
+   * Las bandas TIENEN que coincidir con ../Modelo/config.py; hay un test en
+   * Python (test_espectro_modelo.py) que lee este archivo y lo comprueba.
+   */
+  const CLICK_BAND_HZ = [5000, 12000];
+  const REFERENCE_BAND_HZ = [1000, 3000];
+  const WELCH_N = 4096;
+
+  function calcularEspectro(senal) {
+    const x = senal.muestras, sr = senal.sr;
+    const n = Math.min(WELCH_N, x.length);
+    const paso = n >> 1;
+    const ventana = new Float32Array(n);
+    for (let i = 0; i < n; i++) ventana[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / n);
+
+    const bins = (n >> 1) + 1;
+    const pxx = new Float64Array(bins);
+    const re = new Float32Array(n), im = new Float32Array(n);
+    let segmentos = 0;
+    for (let ini = 0; ini + n <= x.length; ini += paso, segmentos++) {
+      let media = 0;
+      for (let i = 0; i < n; i++) media += x[ini + i];
+      media /= n;
+      for (let i = 0; i < n; i++) { re[i] = (x[ini + i] - media) * ventana[i]; im[i] = 0; }
+      fft(re, im);
+      for (let k = 0; k < bins; k++) pxx[k] += re[k] * re[k] + im[k] * im[k];
+    }
+    if (segmentos === 0) return null;
+    for (let k = 0; k < bins; k++) pxx[k] /= segmentos;
+
+    const hzDeBin = k => k * sr / n;
+    const sumaBanda = ([lo, hi]) => {
+      let s = 0;
+      for (let k = 0; k < bins; k++) { const f = hzDeBin(k); if (f >= lo && f < hi) s += pxx[k]; }
+      return s;
+    };
+    const clickP = sumaBanda(CLICK_BAND_HZ), refP = sumaBanda(REFERENCE_BAND_HZ);
+    const ratioDb = 10 * Math.log10((clickP + 1e-20) / (refP + 1e-20));
+
+    const db = new Float32Array(bins);
+    for (let k = 0; k < bins; k++) db[k] = 10 * Math.log10(pxx[k] + 1e-20);
+    return { db, bins, sr, n, ratioDb, segmentos };
+  }
+
+  const ESPECTRO_F_MIN = 100, ESPECTRO_F_MAX = 20000;
+
+  function pintarEspectro(canvas, esp, anchoPx) {
+    canvas.width = anchoPx;
+    const ancho = canvas.width, alto = canvas.height;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#04031b';
+    ctx.fillRect(0, 0, ancho, alto);
+
+    // Eje x logaritmico: las dos bandas de ratio_db (1-3 kHz y 5-12 kHz) salen
+    // con anchos comparables, y un tono de 1.6 kHz no queda aplastado.
+    const lMin = Math.log(ESPECTRO_F_MIN), lMax = Math.log(Math.min(ESPECTRO_F_MAX, esp.sr / 2));
+    const xDeHz = hz => (Math.log(Math.max(hz, ESPECTRO_F_MIN)) - lMin) / (lMax - lMin) * ancho;
+
+    // Rango vertical: del percentil 5 al maximo, con margen. Fijarlo al
+    // minimo absoluto dejaria la curva pegada arriba por culpa de los bins
+    // casi vacios de los extremos.
+    const visibles = [];
+    for (let k = 1; k < esp.bins; k++) {
+      const f = k * esp.sr / esp.n;
+      if (f >= ESPECTRO_F_MIN && f <= ESPECTRO_F_MAX) visibles.push(esp.db[k]);
+    }
+    const orden = Float32Array.from(visibles).sort();
+    const dbLo = orden[Math.floor(orden.length * 0.05)] - 3;
+    const dbHi = orden[orden.length - 1] + 3;
+    const yDeDb = d => alto - (d - dbLo) / (dbHi - dbLo) * alto;
+
+    // Bandas sombreadas ANTES de la curva, para que queden debajo.
+    const sombrear = ([lo, hi], color, etiqueta) => {
+      const x0 = xDeHz(lo), x1 = xDeHz(hi);
+      ctx.fillStyle = color;
+      ctx.fillRect(x0, 0, x1 - x0, alto);
+      ctx.fillStyle = 'rgba(255,255,255,.7)';
+      ctx.font = '11px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(etiqueta, (x0 + x1) / 2, 14);
+    };
+    sombrear(REFERENCE_BAND_HZ, 'rgba(120,140,255,.16)', 'referencia 1–3 kHz');
+    sombrear(CLICK_BAND_HZ, 'rgba(255,190,80,.16)', 'clicks 5–12 kHz');
+
+    // Rejilla de frecuencias, con etiquetas dentro del canvas. Como el ancho
+    // del canvas es el ancho real en pixeles, el texto no se estira.
+    ctx.strokeStyle = 'rgba(255,255,255,.12)';
+    ctx.fillStyle = 'rgba(255,255,255,.55)';
+    ctx.font = '10px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    for (const hz of [100, 200, 500, 1000, 2000, 5000, 10000, 20000]) {
+      if (hz < ESPECTRO_F_MIN || hz > esp.sr / 2) continue;
+      const x = xDeHz(hz);
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, alto - 14); ctx.stroke();
+      ctx.fillText(hz >= 1000 ? (hz / 1000) + 'k' : String(hz), x, alto - 3);
+    }
+
+    // La curva.
+    ctx.strokeStyle = 'rgb(250, 178, 96)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    let primero = true;
+    for (let k = 1; k < esp.bins; k++) {
+      const f = k * esp.sr / esp.n;
+      if (f < ESPECTRO_F_MIN || f > ESPECTRO_F_MAX) continue;
+      const x = xDeHz(f), y = yDeDb(esp.db[k]);
+      if (primero) { ctx.moveTo(x, y); primero = false; } else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    return { dbLo, dbHi };
   }
 
   /* --- color ---
@@ -337,15 +580,18 @@ window.Monitor.Espectrograma = (function () {
     const rango = document.getElementById('espectro-rango');
     if (!panel || !canvas) return null;
 
-    let ctxAudio = null;
     let idActual = null, textoActual = '';
     let peticion = 0;      // descarta respuestas de clips ya abandonados
     let duracion = 0;
-    let modo = localStorage.getItem(CLAVE_MODO) === 'modelo' ? 'modelo' : 'audacity';
+    const MODOS = ['audacity', 'modelo', 'onda', 'espectro'];
+    const guardado = localStorage.getItem(CLAVE_MODO);
+    let modo = MODOS.includes(guardado) ? guardado : 'audacity';
 
     // Lo ya calculado para el clip actual, por vista. Cambiar de vista y
-    // volver no recalcula ni vuelve a pedir nada.
-    let listo = { audacity: null, modelo: null };
+    // volver no recalcula ni vuelve a pedir nada. `senal` es el audio
+    // decodificado, comun a Audacity, Onda y Espectro: se descarga una vez.
+    const vacio = () => ({ senal: null, audacity: null, modelo: null, onda: null, espectro: null });
+    let listo = vacio();
 
     function pintarEje(fmin, fmax) {
       ejeY.innerHTML = etiquetasHz(fmin, fmax)
@@ -381,19 +627,21 @@ window.Monitor.Espectrograma = (function () {
       const nombre = textoActual ? ' de ' + textoActual : '';
 
       try {
+        cursor.hidden = false;
         if (modo === 'audacity') {
           if (!listo.audacity) {
             aviso('Calculando espectrograma' + nombre + '...');
-            const d = await calcularAudacity(id, mio);
+            const senal = await obtenerSenal(id, mio);
             if (mio !== peticion) return;
-            listo.audacity = d;
+            listo.audacity = calcular(senal, columnasDisponibles());
           }
           const d = listo.audacity;
           duracion = d.duracion;
           pintar(canvas, d);
           pintarEje(F_MIN, F_MAX);
           if (rango) rango.textContent = `Gain ${GAIN_DB} dB · Range ${RANGE_DB} dB`;
-        } else {
+
+        } else if (modo === 'modelo') {
           if (!listo.modelo) {
             aviso('Pidiendo al servidor la entrada del modelo' + nombre + '...');
             const m = await cargarModelo(id);
@@ -408,6 +656,44 @@ window.Monitor.Espectrograma = (function () {
           // Se muestra para poder saber si dos clips comparten escala.
           if (rango) rango.textContent =
             `${m.meta.mels} bandas mel · escala ln ${m.meta.min.toFixed(1)} … ${m.meta.max.toFixed(1)} (propia del clip)`;
+
+        } else if (modo === 'onda') {
+          if (!listo.onda) {
+            aviso('Calculando forma de onda' + nombre + '...');
+            const senal = await obtenerSenal(id, mio);
+            if (mio !== peticion) return;
+            listo.onda = calcularOnda(senal, columnasDisponibles());
+          }
+          const o = listo.onda;
+          duracion = o.duracion;
+          pintarOnda(canvas, o);
+          ejeY.innerHTML = `<span style="top:2%">+${o.pico.toFixed(3)}</span>`
+                         + `<span style="top:50%">0</span>`
+                         + `<span style="top:98%">−${o.pico.toFixed(3)}</span>`;
+          // La cruda es la comparable con los valores documentados (46.9 vs
+          // 397-708); log1p es la que entra a la red.
+          if (rango) rango.textContent =
+            `kurtosis ${o.kurtosis.toFixed(1)} · log1p ${o.log1pKurtosis.toFixed(2)} (lo que recibe la red) · pico ${o.pico.toFixed(3)}`;
+
+        } else {
+          if (!listo.espectro) {
+            aviso('Calculando espectro promedio' + nombre + '...');
+            const senal = await obtenerSenal(id, mio);
+            if (mio !== peticion) return;
+            listo.espectro = calcularEspectro(senal);
+            if (!listo.espectro) throw new Error('clip demasiado corto');
+          }
+          const e = listo.espectro;
+          // No hay eje de tiempo: el cabezal y el clic-para-saltar no aplican.
+          duracion = 0;
+          cursor.hidden = true;
+          const { dbLo, dbHi } = pintarEspectro(canvas, e, columnasDisponibles());
+          ejeY.innerHTML = `<span style="top:2%">${dbHi.toFixed(0)} dB</span>`
+                         + `<span style="top:50%">${((dbHi + dbLo) / 2).toFixed(0)}</span>`
+                         + `<span style="top:98%">${dbLo.toFixed(0)}</span>`;
+          const signo = e.ratioDb >= 0 ? '+' : '';
+          if (rango) rango.textContent =
+            `ratio_db ${signo}${e.ratioDb.toFixed(2)} dB (clicks 5–12 kHz / referencia 1–3 kHz) · Welch ${e.segmentos} segmentos`;
         }
         estado.hidden = true;
       } catch (e) {
@@ -416,17 +702,17 @@ window.Monitor.Espectrograma = (function () {
       }
     }
 
-    /* Descarga y decodifica el wav para la vista Audacity. Devuelve lo que
-       necesita pintar(). */
-    async function calcularAudacity(id, mio) {
-      // decodeAudioData funciona con el contexto suspendido, asi que esto no
-      // necesita un gesto del usuario ni interfiere con la cadena de
-      // reproduccion (que cuelga de su propio AudioContext).
-      if (!ctxAudio) {
-        const AC = window.AudioContext || window.webkitAudioContext;
-        if (!AC) throw new Error('este navegador no tiene Web Audio');
-        ctxAudio = new AC();
-      }
+    function columnasDisponibles() {
+      return Math.max(400, Math.min(1600, panel.clientWidth || 900));
+    }
+
+    /* Descarga y decodifica el wav, una vez por clip. Lo comparten Audacity,
+       Onda y Espectro; la vista Modelo no lo necesita porque su imagen llega
+       ya calculada del servidor. */
+    async function obtenerSenal(id, mio) {
+      if (listo.senal) return listo.senal;
+
+      if (!window.OfflineAudioContext) throw new Error('este navegador no tiene Web Audio');
       const resp = await fetch('/api/audio?id=' + encodeURIComponent(id));
       if (!resp.ok) throw new Error('no se pudo descargar el clip');
       const bruto = await resp.arrayBuffer();
@@ -438,10 +724,12 @@ window.Monitor.Espectrograma = (function () {
       // son 2.5 MB por clip de 30 s que el navegador no reutiliza solo.
       if (mio === peticion && cfg.onBytes) cfg.onBytes(id, bruto);
 
-      const buffer = await ctxAudio.decodeAudioData(bruto);
+      // decodeAudioData desacopla `bruto`, asi que el Blob de arriba tuvo que
+      // copiarlo antes.
+      const buffer = await decodificar(bruto);
       if (mio !== peticion) return null;
-      const columnas = Math.max(400, Math.min(1600, panel.clientWidth || 900));
-      return calcular(buffer, columnas);
+      listo.senal = aMono(buffer);
+      return listo.senal;
     }
 
     function mostrar(id, texto) {
@@ -453,7 +741,7 @@ window.Monitor.Espectrograma = (function () {
       if (id === null || id === undefined) {
         peticion++;
         idActual = null;
-        listo = { audacity: null, modelo: null };
+        listo = vacio();
         aviso('Selecciona una fila para ver su espectrograma');
         return;
       }
@@ -461,7 +749,7 @@ window.Monitor.Espectrograma = (function () {
 
       idActual = id;
       textoActual = texto || '';
-      listo = { audacity: null, modelo: null };
+      listo = vacio();
       cursor.style.left = '0%';
       renderizar();
     }
@@ -487,10 +775,11 @@ window.Monitor.Espectrograma = (function () {
     function limpiar() {
       idActual = null;
       textoActual = '';
-      listo = { audacity: null, modelo: null };
+      listo = vacio();
       peticion++;
       duracion = 0;
       cursor.style.left = '0%';
+      cursor.hidden = false;
       if (rango) rango.textContent = '';
       canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
     }
