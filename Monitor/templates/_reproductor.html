@@ -15,17 +15,37 @@
    reproductor ni empujar la tabla. Nace oculto: solo se calcula si lo pides,
    porque son ~30 s de audio pasados por la FFT en el navegador.
 
+   Tiene dos vistas del MISMO clip, y el mismo canvas las pinta:
+     - Audacity: para el ojo, con las preferencias de Audacity del equipo.
+     - Modelo:   la entrada exacta de la red (log-mel de 128 bandas), que
+                 llega de /api/espectrograma. Sirve para entender por que el
+                 modelo dijo lo que dijo, no para revisar el audio.
+
    La logica va en static/espectrograma.js (Monitor.Espectrograma). #}
 <div class="espectro" id="espectro-panel" hidden>
-  <div class="espectro-lienzo">
-    {# Alto fijo en atributo (no en CSS): es la resolucion real en pixeles del
-       bitmap. El ancho lo fija el JS con el numero de columnas calculadas, y
-       CSS lo estira al ancho disponible. #}
-    <canvas id="espectro-canvas" height="220"></canvas>
-    <div class="espectro-cursor" id="espectro-cursor"></div>
-    <div class="espectro-estado" id="espectro-estado" hidden></div>
+  <div class="espectro-barra">
+    <span class="espectro-modo" id="espectro-modo" role="group" aria-label="Vista del espectrograma">
+      <button type="button" data-modo="audacity" class="activo"
+              title="Espectrograma para el ojo, con las preferencias de Audacity">Audacity</button>
+      <button type="button" data-modo="modelo"
+              title="Exactamente lo que recibe la red: log-mel de 128 bandas">Modelo</button>
+    </span>
+    {# Rango de la escala de color de la vista Modelo (ln de la energia mel).
+       Se muestra porque sin el no hay forma de saber si dos clips se estan
+       comparando con la misma escala. #}
+    <span class="espectro-rango" id="espectro-rango"></span>
   </div>
-  <div class="espectro-eje" id="espectro-eje" title="Frecuencia (escala mel, como en Audacity)"></div>
+  <div class="espectro-cuerpo">
+    <div class="espectro-lienzo">
+      {# Alto fijo en atributo (no en CSS): es la resolucion real en pixeles del
+         bitmap. El ancho lo fija el JS con el numero de columnas calculadas, y
+         CSS lo estira al ancho disponible. #}
+      <canvas id="espectro-canvas" height="220"></canvas>
+      <div class="espectro-cursor" id="espectro-cursor"></div>
+      <div class="espectro-estado" id="espectro-estado" hidden></div>
+    </div>
+    <div class="espectro-eje" id="espectro-eje" title="Frecuencia (escala mel)"></div>
+  </div>
 </div>
 
 <div class="reproductor" id="reproductor">

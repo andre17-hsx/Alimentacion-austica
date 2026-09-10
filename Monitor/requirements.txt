@@ -3,7 +3,12 @@
 # si vas a correr watcher.py o backfill.py en esta maquina.
 #
 # Nota: app.py (el dashboard) NO importa TensorFlow. Si solo vas a servir el
-# dashboard, con Flask + PyMySQL basta.
+# dashboard, con Flask + PyMySQL basta... salvo la vista "Modelo" del
+# espectrograma (/api/espectrograma), que necesita numpy y scipy -- los mismos
+# de ../Modelo/requirements.txt, sin TensorFlow. En el servidor ya estan porque
+# el watcher corre en la misma maquina; en otra, instalarlos o no usar esa vista.
 
 Flask>=3.0
 PyMySQL>=1.1
+numpy
+scipy

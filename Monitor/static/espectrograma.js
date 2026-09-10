@@ -241,16 +241,75 @@ window.Monitor.Espectrograma = (function () {
     ctx.putImageData(img, 0, 0);
   }
 
+  /* --- vista "Modelo": la entrada de la red ---
+     Llega de /api/espectrograma como PNG en escala de grises (128 filas = las
+     bandas mel, con la mas alta arriba) y la escala en cabeceras. El color se
+     pone aqui con la misma paleta que la vista Audacity, para que las dos se
+     lean igual y el contraste se pueda tocar sin volver a pedir la imagen. */
+  async function cargarModelo(id) {
+    const resp = await fetch('/api/espectrograma?id=' + encodeURIComponent(id));
+    if (!resp.ok) {
+      let detalle = '';
+      try { detalle = (await resp.json()).error || ''; } catch (e) { /* sin cuerpo */ }
+      throw new Error(detalle || ('el servidor respondio ' + resp.status));
+    }
+    const meta = {
+      min: parseFloat(resp.headers.get('X-Espectro-Min')),
+      max: parseFloat(resp.headers.get('X-Espectro-Max')),
+      frames: parseInt(resp.headers.get('X-Espectro-Frames'), 10),
+      mels: parseInt(resp.headers.get('X-Espectro-Mels'), 10),
+      fmin: parseFloat(resp.headers.get('X-Espectro-Fmin-Hz')),
+      fmax: parseFloat(resp.headers.get('X-Espectro-Fmax-Hz')),
+      frameS: parseFloat(resp.headers.get('X-Espectro-Frame-S')),
+    };
+    const bitmap = await createImageBitmap(await resp.blob());
+    // Se leen los grises una vez y se guarda la matriz, no el bitmap: asi
+    // repintar (p. ej. al cambiar de modo y volver) no toca la imagen.
+    const lienzo = document.createElement('canvas');
+    lienzo.width = bitmap.width; lienzo.height = bitmap.height;
+    const c2 = lienzo.getContext('2d');
+    c2.drawImage(bitmap, 0, 0);
+    const px = c2.getImageData(0, 0, bitmap.width, bitmap.height).data;
+    const gris = new Uint8Array(bitmap.width * bitmap.height);
+    for (let i = 0; i < gris.length; i++) gris[i] = px[i * 4];
+    return { gris, ancho: bitmap.width, alto: bitmap.height, meta,
+             duracion: meta.frames * meta.frameS };
+  }
+
+  function pintarMel(canvas, m) {
+    // Una columna por frame del modelo (1291 en un clip de 30 s): el canvas
+    // se estira por CSS, asi que no hace falta remuestrear en el tiempo.
+    canvas.width = m.ancho;
+    const alto = canvas.height;
+    const ctx = canvas.getContext('2d');
+    const img = ctx.createImageData(m.ancho, alto);
+    for (let y = 0; y < alto; y++) {
+      // Cada fila del canvas toma la banda mel que le toca; 128 bandas en
+      // 220 px es casi 1:1, sin promediar.
+      const banda = Math.min(m.alto - 1, Math.floor(y / alto * m.alto));
+      for (let x = 0; x < m.ancho; x++) {
+        const [r, g, b] = color(m.gris[banda * m.ancho + x] / 255);
+        const p = (y * m.ancho + x) * 4;
+        img.data[p] = r; img.data[p + 1] = g; img.data[p + 2] = b; img.data[p + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
   /* --- etiquetas del eje ---
      Van en un elemento aparte y no dibujadas dentro del canvas: el canvas se
      estira por CSS para ocupar el ancho disponible, y un texto pintado dentro
-     se estiraria con el. */
-  function etiquetasHz() {
+     se estiraria con el.
+
+     `fmin`/`fmax` cambian con la vista: Audacity arranca en 1 Hz y el modelo
+     en MEL_FMIN_HZ (50 Hz). Las dos son escala mel, asi que la misma marca no
+     cae a la misma altura en una y otra. */
+  function etiquetasHz(fmin, fmax) {
     // Las marcas se colocan segun su posicion en MEL, no en Hz: en este eje
     // 10 kHz no cae a media altura sino bastante mas arriba.
-    const melMin = aMel(F_MIN), melMax = aMel(F_MAX);
+    const melMin = aMel(fmin), melMax = aMel(fmax);
     return [100, 500, 1000, 2000, 5000, 10000, 20000]
-      .filter(hz => hz >= F_MIN && hz <= F_MAX)
+      .filter(hz => hz >= fmin && hz <= fmax)
       .map(hz => ({
         hz,
         texto: hz >= 1000 ? (hz / 1000) + 'k' : String(hz),
@@ -260,10 +319,13 @@ window.Monitor.Espectrograma = (function () {
 
   /* --- API ---
    *
-   * `crear` devuelve un objeto con mostrar(id)/ocultar(). Decodifica el wav de
-   * /api/audio, que es el mismo que ya suena en el reproductor: se pide por id
-   * de fila, nunca por ruta.
+   * `crear` devuelve un objeto con mostrar(id)/ocultar(). La vista Audacity
+   * decodifica el wav de /api/audio -- el mismo que suena en el reproductor --
+   * y la vista Modelo pide /api/espectrograma. Las dos por id de fila, nunca
+   * por ruta.
    */
+  const CLAVE_MODO = 'monitor_espectro_modo';
+
   function crear(opciones) {
     const cfg = opciones || {};
     const panel = document.getElementById('espectro-panel');
@@ -271,74 +333,152 @@ window.Monitor.Espectrograma = (function () {
     const estado = document.getElementById('espectro-estado');
     const ejeY = document.getElementById('espectro-eje');
     const cursor = document.getElementById('espectro-cursor');
+    const selectorModo = document.getElementById('espectro-modo');
+    const rango = document.getElementById('espectro-rango');
     if (!panel || !canvas) return null;
 
     let ctxAudio = null;
-    let idActual = null;
+    let idActual = null, textoActual = '';
     let peticion = 0;      // descarta respuestas de clips ya abandonados
     let duracion = 0;
+    let modo = localStorage.getItem(CLAVE_MODO) === 'modelo' ? 'modelo' : 'audacity';
 
-    ejeY.innerHTML = etiquetasHz()
-      .map(e => `<span style="top:${e.arribaPct.toFixed(1)}%">${e.texto}</span>`)
-      .join('');
+    // Lo ya calculado para el clip actual, por vista. Cambiar de vista y
+    // volver no recalcula ni vuelve a pedir nada.
+    let listo = { audacity: null, modelo: null };
 
-    async function mostrar(id, texto) {
-      panel.hidden = false;
+    function pintarEje(fmin, fmax) {
+      ejeY.innerHTML = etiquetasHz(fmin, fmax)
+        .map(e => `<span style="top:${e.arribaPct.toFixed(1)}%">${e.texto}</span>`)
+        .join('');
+    }
 
-      // Panel abierto sin clip: se puede dejar fijo desde el primer momento y
-      // que cada clip que se reproduzca se pinte solo, sin volver a pulsar.
-      if (id === null || id === undefined) {
-        peticion++;
-        idActual = null;
-        estado.hidden = false;
-        estado.textContent = 'Pulsa ▶ en una fila para ver su espectrograma';
+    function sincronizarModo() {
+      if (selectorModo) {
+        for (const b of selectorModo.querySelectorAll('button')) {
+          b.classList.toggle('activo', b.dataset.modo === modo);
+          b.setAttribute('aria-pressed', String(b.dataset.modo === modo));
+        }
+      }
+      if (rango) rango.textContent = '';
+    }
+
+    function aviso(texto) {
+      estado.hidden = false;
+      estado.textContent = texto;
+    }
+
+    /* Pinta el clip actual en la vista activa, pidiendo los datos si aun no
+       estan. Es la unica funcion que toca el canvas, asi que cambiar de clip
+       y cambiar de vista pasan por el mismo camino. */
+    async function renderizar() {
+      if (idActual === null) {
+        aviso('Selecciona una fila para ver su espectrograma');
         return;
       }
-
-      if (id === idActual) return;      // ya esta pintado
-      idActual = id;
       const mio = ++peticion;
-
-      cursor.style.left = '0%';
-      estado.hidden = false;
-      estado.textContent = 'Calculando espectrograma' + (texto ? ' de ' + texto : '') + '...';
+      const id = idActual;
+      const nombre = textoActual ? ' de ' + textoActual : '';
 
       try {
-        // decodeAudioData funciona con el contexto suspendido, asi que esto no
-        // necesita un gesto del usuario ni interfiere con la cadena de
-        // reproduccion (que cuelga de su propio AudioContext).
-        if (!ctxAudio) {
-          const AC = window.AudioContext || window.webkitAudioContext;
-          if (!AC) throw new Error('este navegador no tiene Web Audio');
-          ctxAudio = new AC();
+        if (modo === 'audacity') {
+          if (!listo.audacity) {
+            aviso('Calculando espectrograma' + nombre + '...');
+            const d = await calcularAudacity(id, mio);
+            if (mio !== peticion) return;
+            listo.audacity = d;
+          }
+          const d = listo.audacity;
+          duracion = d.duracion;
+          pintar(canvas, d);
+          pintarEje(F_MIN, F_MAX);
+          if (rango) rango.textContent = `Gain ${GAIN_DB} dB · Range ${RANGE_DB} dB`;
+        } else {
+          if (!listo.modelo) {
+            aviso('Pidiendo al servidor la entrada del modelo' + nombre + '...');
+            const m = await cargarModelo(id);
+            if (mio !== peticion) return;
+            listo.modelo = m;
+          }
+          const m = listo.modelo;
+          duracion = m.duracion;
+          pintarMel(canvas, m);
+          pintarEje(m.meta.fmin, m.meta.fmax);
+          // ln de la energia mel: es la unidad en la que la red ve los datos.
+          // Se muestra para poder saber si dos clips comparten escala.
+          if (rango) rango.textContent =
+            `${m.meta.mels} bandas mel · escala ln ${m.meta.min.toFixed(1)} … ${m.meta.max.toFixed(1)} (propia del clip)`;
         }
-        const resp = await fetch('/api/audio?id=' + encodeURIComponent(id));
-        if (!resp.ok) throw new Error('no se pudo descargar el clip');
-        const bruto = await resp.arrayBuffer();
-
-        // Se entregan los bytes ANTES de decodificar, y por dos razones. Una:
-        // decodeAudioData DESACOPLA el ArrayBuffer que recibe, asi que despues
-        // ya no sirve para nada. Dos: quien escucha esto puede darselos al
-        // <audio> y ahorrarse una segunda descarga del mismo clip -- medido,
-        // son 2.5 MB por clip de 30 s que el navegador no reutiliza solo.
-        if (mio === peticion && cfg.onBytes) cfg.onBytes(id, bruto);
-
-        const buffer = await ctxAudio.decodeAudioData(bruto);
-        if (mio !== peticion) return;   // el usuario ya cambio de clip
-
-        const columnas = Math.max(400, Math.min(1600, panel.clientWidth || 900));
-        const datos = calcular(buffer, columnas);
-        if (mio !== peticion) return;
-        duracion = datos.duracion;
-        pintar(canvas, datos);
         estado.hidden = true;
       } catch (e) {
         if (mio !== peticion) return;
-        idActual = null;
-        estado.hidden = false;
-        estado.textContent = 'No se pudo dibujar el espectrograma: ' + e.message;
+        aviso('No se pudo dibujar el espectrograma: ' + e.message);
       }
     }
+
+    /* Descarga y decodifica el wav para la vista Audacity. Devuelve lo que
+       necesita pintar(). */
+    async function calcularAudacity(id, mio) {
+      // decodeAudioData funciona con el contexto suspendido, asi que esto no
+      // necesita un gesto del usuario ni interfiere con la cadena de
+      // reproduccion (que cuelga de su propio AudioContext).
+      if (!ctxAudio) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) throw new Error('este navegador no tiene Web Audio');
+        ctxAudio = new AC();
+      }
+      const resp = await fetch('/api/audio?id=' + encodeURIComponent(id));
+      if (!resp.ok) throw new Error('no se pudo descargar el clip');
+      const bruto = await resp.arrayBuffer();
+
+      // Se entregan los bytes ANTES de decodificar, y por dos razones. Una:
+      // decodeAudioData DESACOPLA el ArrayBuffer que recibe, asi que despues
+      // ya no sirve para nada. Dos: quien escucha esto puede darselos al
+      // <audio> y ahorrarse una segunda descarga del mismo clip -- medido,
+      // son 2.5 MB por clip de 30 s que el navegador no reutiliza solo.
+      if (mio === peticion && cfg.onBytes) cfg.onBytes(id, bruto);
+
+      const buffer = await ctxAudio.decodeAudioData(bruto);
+      if (mio !== peticion) return null;
+      const columnas = Math.max(400, Math.min(1600, panel.clientWidth || 900));
+      return calcular(buffer, columnas);
+    }
+
+    function mostrar(id, texto) {
+      panel.hidden = false;
+      sincronizarModo();
+
+      // Panel abierto sin clip: se puede dejar fijo desde el primer momento y
+      // que cada clip que se seleccione se pinte solo, sin volver a pulsar.
+      if (id === null || id === undefined) {
+        peticion++;
+        idActual = null;
+        listo = { audacity: null, modelo: null };
+        aviso('Selecciona una fila para ver su espectrograma');
+        return;
+      }
+      if (id === idActual) return;      // ya esta pintado
+
+      idActual = id;
+      textoActual = texto || '';
+      listo = { audacity: null, modelo: null };
+      cursor.style.left = '0%';
+      renderizar();
+    }
+
+    if (selectorModo) {
+      selectorModo.addEventListener('click', (ev) => {
+        const b = ev.target.closest('button[data-modo]');
+        if (!b || b.dataset.modo === modo) return;
+        modo = b.dataset.modo;
+        localStorage.setItem(CLAVE_MODO, modo);
+        sincronizarModo();
+        cursor.style.left = '0%';
+        renderizar();
+      });
+    }
+    sincronizarModo();
+    pintarEje(F_MIN, F_MAX);
 
     function ocultar() {
       panel.hidden = true;
@@ -346,9 +486,12 @@ window.Monitor.Espectrograma = (function () {
 
     function limpiar() {
       idActual = null;
+      textoActual = '';
+      listo = { audacity: null, modelo: null };
       peticion++;
       duracion = 0;
       cursor.style.left = '0%';
+      if (rango) rango.textContent = '';
       canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
     }
 
@@ -368,7 +511,8 @@ window.Monitor.Espectrograma = (function () {
     });
 
     return { mostrar, ocultar, limpiar, moverCursor,
-             get visible() { return !panel.hidden; } };
+             get visible() { return !panel.hidden; },
+             get modo() { return modo; } };
   }
 
   return { crear };

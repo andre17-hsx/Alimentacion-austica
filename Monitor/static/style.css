@@ -671,13 +671,59 @@ th.col-audio { text-align: right; }
   bottom: 51px;              /* alto de .reproductor: se apoya sobre ella */
   z-index: 20;
   display: flex;
+  flex-direction: column;
   gap: 6px;
-  padding: 8px 14px;
+  padding: 6px 14px 8px;
   border-top: 1px solid var(--borde);
   background: var(--panel-alt);
   box-shadow: 0 -2px 8px rgba(0, 0, 0, .06);
 }
 .espectro[hidden] { display: none; }
+
+/* Fila de arriba: selector de vista a la izquierda, rango de la escala a la
+   derecha. */
+.espectro-barra {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.espectro-cuerpo {
+  display: flex;
+  gap: 6px;
+}
+
+/* Selector Audacity | Modelo: dos botones pegados, el activo relleno. */
+.espectro-modo {
+  display: inline-flex;
+  border: 1px solid var(--borde-fuerte);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.espectro-modo button {
+  padding: 3px 10px;
+  font-size: 10px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: .4px;
+  color: var(--texto-medio);
+  background: var(--panel);
+  border: 0;
+  cursor: pointer;
+}
+.espectro-modo button + button { border-left: 1px solid var(--borde-fuerte); }
+.espectro-modo button:hover { color: var(--texto); }
+.espectro-modo button.activo {
+  color: #fff;
+  background: var(--texto-medio);
+}
+
+.espectro-rango {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--texto-tenue);
+  white-space: nowrap;
+}
 
 .espectro-lienzo {
   position: relative;

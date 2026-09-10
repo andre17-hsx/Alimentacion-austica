@@ -8,6 +8,10 @@ IMPORTANTE: este proceso NO importa TensorFlow. Solo lee de MySQL. El modelo
 vive unicamente en watcher.py. Es a proposito: el servidor ya anda con la RAM
 justa (ver la nota de BATCH_SIZE en ../Modelo/config.py) y no tiene sentido
 tener una segunda copia del modelo cargada solo para pintar una tabla.
+
+La unica excepcion parcial es /api/espectrograma, que importa numpy y scipy
+(NO TensorFlow) bajo demanda para reproducir la entrada del modelo con
+espectro_modelo.py. Si solo se sirve la tabla, esos modulos nunca se cargan.
 """
 import os
 from datetime import date, datetime, timedelta
@@ -217,26 +221,93 @@ def api_audio():
 
     conditional=True habilita las peticiones por rango, que es lo que permite
     mover la cabecera del reproductor sin descargar el clip entero."""
+    ruta, error = _ruta_del_clip()
+    if error:
+        return error
+    return send_file(ruta, mimetype="audio/wav", conditional=True)
+
+
+def _ruta_del_clip():
+    """Resuelve ?id= a la ruta del wav, aplicando TODAS las barreras.
+
+    Devuelve (ruta, None) o (None, respuesta_de_error). Compartido por
+    /api/audio y /api/espectrograma para que los dos endpoints que abren un
+    archivo del disco pasen por exactamente el mismo filtro: si un dia se
+    relaja uno y no el otro, el mas laxo es el agujero."""
     try:
         fila_id = int(request.args.get("id", ""))
     except ValueError:
-        return jsonify({"error": "id invalido"}), 400
+        return None, (jsonify({"error": "id invalido"}), 400)
 
     try:
         ruta = db.ruta_por_id(fila_id)
     except Exception as e:
-        return jsonify({"error": str(e)}), 503
+        return None, (jsonify({"error": str(e)}), 503)
 
     if not ruta:
-        return jsonify({"error": "esa deteccion no existe"}), 404
+        return None, (jsonify({"error": "esa deteccion no existe"}), 404)
     if not _ruta_permitida(ruta):
         # Puede pasar legitimamente si se cambio AUDIO_ROOT despues de haber
         # registrado filas con la ruta antigua.
-        return jsonify({"error": "el archivo esta fuera de las carpetas permitidas"}), 403
+        return None, (jsonify({"error": "el archivo esta fuera de las carpetas permitidas"}), 403)
     if not os.path.isfile(ruta):
-        return jsonify({"error": "el archivo ya no esta en el disco"}), 404
+        return None, (jsonify({"error": "el archivo ya no esta en el disco"}), 404)
+    return ruta, None
 
-    return send_file(ruta, mimetype="audio/wav", conditional=True)
+
+@app.route("/api/espectrograma")
+def api_espectrograma():
+    """La entrada del modelo para una deteccion, como PNG en escala de grises.
+
+    Es el log-mel de 128 bandas que recibe la red, calculado con
+    espectro_modelo.py (numpy, sin TensorFlow -- ver alli por que). El color lo
+    pone el navegador con la misma paleta del otro espectrograma.
+
+    La escala va en cabeceras X-Espectro-*, no dentro de la imagen: el
+    frontend las necesita para pintar el eje y para mostrar el rango, y un PNG
+    no tiene donde llevarlas de forma comoda. ?min= y ?max= fijan la escala,
+    que es lo que permite comparar dos clips con los mismos colores.
+
+    Se deja cachear al navegador un dia: un clip no cambia, y volver a un clip
+    ya visto no deberia costarle nada al servidor."""
+    ruta, error = _ruta_del_clip()
+    if error:
+        return error
+
+    vmin = _flotante("min")
+    vmax = _flotante("max")
+    if vmin is not None and vmax is not None and vmax <= vmin:
+        return jsonify({"error": "max debe ser mayor que min"}), 400
+
+    import espectro_modelo   # importa numpy/scipy solo si alguien pide esta vista
+    try:
+        png, meta = espectro_modelo.imagen(ruta, vmin, vmax)
+    except RuntimeError as e:
+        # load_wav: wav corrupto, truncado o ilegible. 422 y no 500: el
+        # archivo existe, es su contenido lo que no sirve.
+        return jsonify({"error": f"audio ilegible: {e}"}), 422
+
+    resp = app.response_class(png, mimetype="image/png")
+    resp.headers["Cache-Control"] = "private, max-age=86400"
+    for clave, valor in meta.items():
+        resp.headers["X-Espectro-" + clave.replace("_", "-").title()] = str(valor)
+    # Sin esto, fetch() no deja leer las cabeceras X-* aunque sea mismo origen
+    # a traves de algunos proxies.
+    resp.headers["Access-Control-Expose-Headers"] = ", ".join(
+        "X-Espectro-" + k.replace("_", "-").title() for k in meta)
+    return resp
+
+
+def _flotante(nombre):
+    """?nombre= como float, o None si falta o no es un numero. Los NaN e
+    infinitos tambien cuentan como 'no es un numero': llegarian a la
+    normalizacion y dejarian la imagen entera en un solo color."""
+    texto = request.args.get(nombre, "")
+    try:
+        v = float(texto)
+    except ValueError:
+        return None
+    return v if v == v and abs(v) != float("inf") else None
 
 
 def _diagnostico(filas, ahora, max_atraso_s):
