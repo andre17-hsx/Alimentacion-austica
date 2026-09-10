@@ -48,8 +48,12 @@ window.Monitor.Espectrograma = (function () {
   // apagada o muy saturada, y aqui significan exactamente lo mismo:
   //   mas GAIN  -> todo mas brillante (util con hidrofonos, que graban bajo)
   //   mas RANGE -> mas niveles visibles, imagen mas suave y con mas fondo
-  const GAIN_DB = 20;
-  const RANGE_DB = 80;
+  //
+  // Con 20/80 (los valores por defecto de Audacity) las lineas de los
+  // hidrofonos casi no se veian: graban bajo y todo caia en la parte oscura de
+  // la paleta. Se subio el Gain y se acorto el Range para ganar contraste.
+  const GAIN_DB = 35;
+  const RANGE_DB = 65;
 
   // "Frecuencia minima / maxima", en Hz. El tope se recorta al Nyquist real
   // del archivo (22050 Hz a 44.1 kHz).
