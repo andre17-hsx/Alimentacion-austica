@@ -14,6 +14,7 @@ import tensorflow as tf
 
 from config import MODEL_OUT_DIR, SPLITS_DIR
 from dataset import build_dataset, LABEL_TO_BINARY
+from temporal_metrics import reportar as reportar_temporal
 
 CLASS_ORDER = ["repose", "repose_aireation", "eating", "eating_aireation"]
 BINARY_TO_LABEL = {v: k for k, v in LABEL_TO_BINARY.items()}  # (aireador, eating) -> label
@@ -90,6 +91,10 @@ def evaluate(csv_path, model):
               f"pred_eating_on={pred_eating[m].mean()*100:5.1f}%")
 
     print_confusion_matrix(labels, pred_aireador, pred_eating)
+
+    # Lo que le llega a la maquina de estados: picos aislados, flicker y
+    # calibracion del porcentaje. Todo por clip arriba es ciego a esto.
+    reportar_temporal(preds["eating"], labels, rows, umbral=0.5)
 
 
 def main():

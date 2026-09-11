@@ -78,7 +78,8 @@ pipeline/
     ├── dataset.py                # tf.data.Dataset desde los CSV de split
     ├── sanity_check.py           # verificacion rapida de formas (correr antes de train.py)
     ├── train.py                   # entrenamiento
-    └── evaluate.py                 # evaluacion + chequeo critico de falsos positivos
+    ├── evaluate.py                 # evaluacion + chequeo critico de falsos positivos
+    └── temporal_metrics.py         # picos aislados, flicker y calibracion (usado por evaluate.py)
 ```
 
 ## Referencia de archivos
@@ -101,7 +102,8 @@ pipeline/
 | `model/dataset.py` | Arma `tf.data.Dataset` desde los CSV de split (input como dict `{log_mel_spectrogram, aux_features}`), con balanceo de clases por peso inverso de frecuencia | `splits/*.csv` | dataset de (dict de inputs, etiquetas) |
 | `model/sanity_check.py` | Verificación rápida de formas/tipos antes de entrenar (segundos, no entrena) | 1 clip de ejemplo | reporte en consola |
 | `model/train.py` | Entrena el modelo (early stopping, checkpoint del mejor modelo, log CSV) | `splits/train.csv`, `splits/val.csv` | `trained_model/best_model.keras`, `final_model.keras` |
-| `model/evaluate.py` | Evalúa en val/test; reporta explícitamente la tasa de falsos positivos de "eating" durante `repose_aireation` (el bug que motivó este pipeline) | `trained_model/best_model.keras` + `splits/*.csv` | reporte en consola |
+| `model/evaluate.py` | Evalúa en val/test; reporta explícitamente la tasa de falsos positivos de "eating" durante `repose_aireation` (el bug que motivó este pipeline). Al final imprime las métricas temporales y de calibración de `temporal_metrics.py` | `trained_model/best_model.keras` + `splits/*.csv` | reporte en consola |
+| `model/temporal_metrics.py` | Métricas que miran la **secuencia** de clips y la **calidad del porcentaje** de eating, no solo el acierto por clip (ver [Métricas temporales](#métricas-temporales-y-de-calibración)). Sin TensorFlow; trabaja sobre probabilidades ya calculadas | probabilidades + filas del split | reporte en consola |
 | `model/list_eating_false_positives.py` | Lista los clips específicos de `repose_aireation` clasificados como falso positivo de "eating", ordenados por confianza del modelo, para escucharlos y diagnosticar si el problema es el modelo o el etiquetado | `trained_model/best_model.keras` + `splits/*.csv` | consola + `splits/eating_false_positives_<split>.csv` |
 | `model/list_confusion_examples.py` | Generaliza el anterior a cualquier celda de la matriz de confusión (`--true`/`--pred`, cualquiera de las 4 clases), para inspeccionar cualquier tipo de error, no solo falsos positivos de eating | `trained_model/best_model.keras` + `splits/*.csv` | consola + `splits/confusion_<true>_as_<pred>_<split>.csv` |
 | `model/analyze_false_positive_sessions.py` | Cruza esa lista de falsos positivos contra la sesión/hidrófono de cada clip, para ver si el error se concentra en pocas sesiones (probable mal etiquetado) o está parejo (probable problema del modelo). No corre el modelo, es instantáneo | `splits/eating_false_positives_<split>.csv` + `splits/<split>.csv` | tabla en consola |
@@ -160,6 +162,26 @@ py -3.12 model/train.py
 #    durante repose_aireation: es el chequeo directo del bug que motivo este pipeline
 py -3.12 model/evaluate.py
 ```
+
+## Métricas temporales y de calibración
+
+`evaluate.py` mide todo clip a clip con umbral 0.5. Eso no ve dos cosas que sí afectan a la
+máquina de estados que consume el porcentaje de eating: si los errores son puntuales o en
+bloque, y si el porcentaje es confiable como número. Para eso, al final de cada split se
+imprimen:
+
+| Métrica | Qué significa | Qué se busca |
+|---|---|---|
+| **Picos aislados en repose\*** | Clips con eating ≥ 0.5 cuyos dos vecinos (clip anterior y siguiente, mismo hidrófono, sin hueco) están por debajo. Se reporta como fracción de todos los clips altos en reposo | Un porcentaje alto dice que los falsos positivos son ruido puntual; bajo, que vienen en bloques contiguos (más grave) |
+| **Valles aislados en eating\*** | Lo inverso: un clip bajo rodeado de altos dentro de una tanda real de eating | Cerca de 0 %: la señal no se cae en medio de una tanda |
+| **Flicker** | Cruces del umbral por minuto dentro de clips de la misma clase | Cuanto más bajo, más estable la señal, aunque el acierto sea el mismo |
+| **AUC** | Capacidad de ordenar eating por encima de reposo, independiente del umbral | Cerca de 1 |
+| **ECE y tabla de calibración** | Por decil de probabilidad, compara la probabilidad media predicha con la fracción real de eating. ECE es el promedio ponderado de esa diferencia | ECE cerca de 0: "80 %" acierta ~80 % de las veces. Si no, conviene calibrar (temperature scaling) antes de tocar umbrales |
+
+Los picos, valles y flicker solo se cuentan entre clips con la misma etiqueta real, así el
+borde entre una tanda y el reposo posterior no cuenta como error. La calibración usa la
+etiqueta binaria: las sesiones de forrajeo (eating de baja intensidad) deberían caer en los
+deciles bajos y se ven ahí como aparente subconfianza; leerlas con eso en mente.
 
 ## Notas
 
