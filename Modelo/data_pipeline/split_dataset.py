@@ -4,19 +4,28 @@ grabacion (fecha extraida del nombre de archivo) antes de dividir, para que
 clips de la misma sesion no queden repartidos entre train y test (lo cual
 sobreestimaria el desempeno real).
 
+Cada sesion va a UN solo split para todas sus clases, y el reparto es
+ESTRATIFICADO: busca que cada clase quede en ~70/15/15 de clips, no que el
+15% de las sesiones caiga en test sin mirar su tamano. Ver
+assign_sessions_stratified() para el motivo y el algoritmo.
+
+OJO: el reparto se recalcula cada corrida. Agregar o mover sesiones puede
+cambiar que sesiones caen en val/test, y entonces las metricas dejan de ser
+comparables con la corrida anterior. Se imprime la lista de sesiones por
+split; guardala junto con el log de entrenamiento.
+
 Tratamiento de eating_aireation:
   - Los clips SINTETICOS (generados por augment_mix.py) van 100% a train --
     aportan volumen y variedad de SNR/hidrofono que el real por si solo no
     tiene.
   - Los clips REALES de eating_aireation (carpeta CLASS_EATING_AIREATION_REAL,
-    los que etiquetes a mano) se reparten en train/val/test igual que las
-    otras 3 clases (por sesion, sin leakage) EN CUANTO haya suficientes
-    sesiones distintas (>= 3). Con menos sesiones que eso, repartir por
-    sesion completa dejaria val/test en cero -- en ese caso se reparte por
-    clip individual como salvavidas temporal (con el costo de que clips de
-    la misma sesion puedan quedar en train y val a la vez, inflando un poco
-    el numero medido). Etiqueta mas sesiones distintas para que esto se
-    corrija solo.
+    los que etiquetes a mano) entran al reparto por sesion junto con las
+    otras 3 clases EN CUANTO haya suficientes sesiones distintas (>= 3). Con
+    menos sesiones que eso, repartir por sesion completa dejaria val/test en
+    cero -- en ese caso se reparte por clip individual como salvavidas
+    temporal (con el costo de que clips de la misma sesion puedan quedar en
+    train y val a la vez, inflando un poco el numero medido). Etiqueta mas
+    sesiones distintas para que esto se corrija solo.
 
 Asume nombres de archivo con fecha tipo "..._03_08_2026 14_21_10 - 14_21_40.wav".
 Si tu convencion de nombres es distinta, ajusta `session_key_from_path`.
@@ -92,72 +101,117 @@ def load_synth_manifest(synth_dir, label="eating_aireation"):
     return rows
 
 
-def split_by_session(rows, val_frac=0.15, test_frac=0.15, seed=RANDOM_SEED, force_train=()):
-    """Split estandar por sesion (para clases con suficientes datos reales).
+SPLIT_FRACS = {"train": 0.70, "val": 0.15, "test": 0.15}
 
-    force_train: sesiones que van SIEMPRE a train, sin entrar al sorteo. Existe
-    para meter como negativos duros las sesiones con forrajeo de fondo alto (el
-    camaron mastica sin que se haya lanzado alimento). Hoy esas sesiones caen en
-    val/test, asi que el modelo nunca las ve durante el entrenamiento y no tiene
-    forma de aprender que masticacion de fondo NO es senal de alimentar.
 
-    Se sacan del sorteo ANTES de barajar, asi que val_frac/test_frac siguen
-    aplicando sobre las sesiones restantes y val/test conservan su tamano
-    proporcional. Se aplica a cualquier clase: una sesion forzada va a train
-    completa, venga de la carpeta que venga (ej. 13_06_2026 tiene clips en
-    ultramix_repose y tambien en ultramix_eating/large_shrimp).
+def assign_sessions_stratified(rows, fracs=SPLIT_FRACS, seed=RANDOM_SEED, force_train=()):
+    """Asigna cada SESION a un unico split (train/val/test), para todas sus
+    clases a la vez, buscando que cada clase quede repartida en ~70/15/15 de
+    CLIPS.
 
-    OJO: forzar una sesion a train la saca de la evaluacion. Deja al menos una
-    sesion del mismo fenomeno FUERA de force_train, o no habra forma de saber si
-    el modelo aprendio el concepto o solo memorizo las sesiones que le diste.
+    Reemplaza al sorteo anterior, que tenia dos problemas medidos:
+
+      - Sorteaba SESIONES al 15% sin mirar que habia dentro. Una sesion de
+        1000 clips de reposo y una de 20 de eating_aireation pesaban igual, y
+        el tamano de val/test bailaba de corrida en corrida (val paso de 1557
+        a 524 clips al agregar dos sesiones; eating_aireation quedo con 26 en
+        val y 115 en test). Con val chico y raro, val_loss es ruido y el
+        checkpoint que elige train.py es azar.
+      - Sorteaba cada clase POR SEPARADO, asi que un mismo dia podia caer en
+        train para repose y en test para eating. Es la misma grabacion, mismo
+        estanque, mismo aireador: fuga entre clases.
+
+    Algoritmo (greedy, determinista dada la semilla): sesiones de mayor a
+    menor por total de clips (empates rotos por un barajado con la semilla);
+    cada una va al split que mas la necesite, midiendo la necesidad como la
+    suma, sobre las clases que aporta, del deficit relativo de ese split en
+    esa clase. Las sesiones grandes se colocan primero porque son las que
+    mas desbalancean; las chicas al final rellenan.
+
+    force_train: sesiones que van SIEMPRE a train, sin entrar al reparto.
+    Existe para meter como negativos duros sesiones concretas (ej. forrajeo de
+    fondo). OJO: forzar una sesion a train la saca de la evaluacion; deja al
+    menos una sesion del mismo fenomeno fuera de la lista, o no habra forma de
+    saber si el modelo aprendio el concepto o solo memorizo esas sesiones.
+
+    Devuelve dict sesion -> split.
     """
     force_train = set(force_train)
-    forced = [r for r in rows if r["session"] in force_train]
-    rows = [r for r in rows if r["session"] not in force_train]
+    clases = sorted(set(r["label"] for r in rows))
 
-    rng = random.Random(seed)
-    sessions = sorted(set(r["session"] for r in rows))
-    rng.shuffle(sessions)
+    # clips por (sesion, clase) y total por clase
+    por_sesion = {}
+    total = {c: 0 for c in clases}
+    for r in rows:
+        por_sesion.setdefault(r["session"], {c: 0 for c in clases})[r["label"]] += 1
+        total[r["label"]] += 1
 
-    n = len(sessions)
-    n_test = max(1, int(n * test_frac)) if n > 2 else 0
-    n_val = max(1, int(n * val_frac)) if n > 2 else 0
+    asignacion = {s: "train" for s in por_sesion if s in force_train}
+    libres = [s for s in por_sesion if s not in force_train]
 
-    test_sessions = set(sessions[:n_test])
-    val_sessions = set(sessions[n_test:n_test + n_val])
-    train_sessions = set(sessions[n_test + n_val:])
-
-    if not train_sessions:
+    if len(libres) <= 2:
         print("[aviso] muy pocas sesiones distintas para hacer split por sesion; "
               "todo el dataset se asigna a train. Junta mas dias de grabacion antes de "
               "evaluar seriamente con val/test.")
-        return rows + forced, [], []
+        return {**asignacion, **{s: "train" for s in libres}}
 
-    train = [r for r in rows if r["session"] in train_sessions]
-    val = [r for r in rows if r["session"] in val_sessions]
-    test = [r for r in rows if r["session"] in test_sessions]
-    return train + forced, val, test
+    rng = random.Random(seed)
+    rng.shuffle(libres)
+    libres.sort(key=lambda s: -sum(por_sesion[s].values()))  # estable: empates en orden barajado
+
+    actual = {sp: {c: 0 for c in clases} for sp in fracs}
+
+    def necesidad(sp, s):
+        n = 0.0
+        for c, k in por_sesion[s].items():
+            if k and total[c]:
+                n += (k / total[c]) * (fracs[sp] - actual[sp][c] / total[c])
+        return n
+
+    for s in libres:
+        sp = max(fracs, key=lambda sp: necesidad(sp, s))
+        asignacion[s] = sp
+        for c, k in por_sesion[s].items():
+            actual[sp][c] += k
+
+    # Garantia minima: val y test con al menos una sesion (si hay de donde).
+    for sp in ("val", "test"):
+        if not any(v == sp for v in asignacion.values()):
+            candidatas = [s for s in libres if asignacion[s] == "train"]
+            if len(candidatas) > 1:
+                s = min(candidatas, key=lambda s: sum(por_sesion[s].values()))
+                asignacion[s] = sp
+
+    return asignacion
 
 
-def split_real_eating_aireation(rows, seed=RANDOM_SEED, min_sessions_for_session_split=3,
-                                force_train=()):
-    """Reparte eating_aireation real en train/val/test. Con suficientes
-    sesiones distintas (>= min_sessions_for_session_split), usa el mismo
-    split_by_session que las otras clases (sin leakage). Con muy pocas
-    sesiones, no alcanza para repartir por sesion sin dejar val/test en
-    cero -- ahi se reparte por CLIP individual en vez de por sesion: hay
-    riesgo de que clips de la misma sesion queden en train y val a la vez
-    (el numero de val/test quedaria un poco optimista), pero es preferible
-    a no tener NADA de dato real para medir la metrica mas importante de
-    este proyecto."""
-    sessions = sorted(set(r["session"] for r in rows))
-    if len(sessions) >= min_sessions_for_session_split:
-        return split_by_session(rows, seed=seed, force_train=force_train)
+def imprimir_reparto(rows, asignacion):
+    """Tabla clips por clase x split, con porcentajes, y sesiones por split."""
+    clases = sorted(set(r["label"] for r in rows))
+    cuenta = {sp: {c: 0 for c in clases} for sp in SPLIT_FRACS}
+    for r in rows:
+        cuenta[asignacion[r["session"]]][r["label"]] += 1
+    print(f"\n  {'clase':20s}" + "".join(f"{sp:>16s}" for sp in SPLIT_FRACS) + f"{'total':>8s}")
+    for c in clases:
+        tot = sum(cuenta[sp][c] for sp in SPLIT_FRACS)
+        fila = f"  {c:20s}"
+        for sp in SPLIT_FRACS:
+            k = cuenta[sp][c]
+            fila += f"{k:>9d} ({100*k/tot if tot else 0:4.0f}%)"
+        print(fila + f"{tot:>8d}")
+    for sp in SPLIT_FRACS:
+        ses = sorted(s for s, v in asignacion.items() if v == sp)
+        print(f"  {sp}: {len(ses)} sesiones -> {', '.join(ses)}")
 
-    print(f"[aviso] solo {len(sessions)} sesion(es) real(es) de eating_aireation -- no alcanza "
-          "para repartir por sesion sin dejar val/test en cero. Se reparte por CLIP individual "
-          "en vez de por sesion (val/test pueden quedar un poco optimistas). Etiqueta mas "
-          "sesiones distintas para que esto se corrija solo.")
+
+def split_eating_aireation_by_clip(rows, seed=RANDOM_SEED, force_train=()):
+    """Salvavidas para eating_aireation real con muy pocas sesiones (< 3): no
+    alcanza para repartir por sesion sin dejar val/test en cero, asi que se
+    reparte por CLIP individual. Clips de la misma sesion pueden quedar en
+    train y val a la vez (el numero medido queda un poco optimista), pero es
+    preferible a no tener NADA de dato real para medir la metrica mas
+    importante de este proyecto. Etiqueta mas sesiones para que deje de
+    usarse."""
     force_train = set(force_train)
     forced = [r for r in rows if r["session"] in force_train]
     rng = random.Random(seed)
@@ -201,26 +255,38 @@ if __name__ == "__main__":
         (CLASS_REPOSE_AIREATION, "repose_aireation"),
     ]
 
-    train, val, test = [], [], []
-    forced_seen = set()
-
+    reales = []
     for folder, label in base_classes:
         rows = build_manifest(ROOT_DIR, folder, label)
         print(f"{label}: {len(rows)} clips reales")
-        forced_seen |= {r["session"] for r in rows if r["session"] in force_train}
-        tr, va, te = split_by_session(rows, force_train=force_train)
-        train += tr
-        val += va
-        test += te
+        reales += rows
 
     real_ea_rows = build_manifest(ROOT_DIR, CLASS_EATING_AIREATION_REAL, "eating_aireation")
     print(f"eating_aireation (real, etiquetado a mano): {len(real_ea_rows)} clips")
-    forced_seen |= {r["session"] for r in real_ea_rows if r["session"] in force_train}
-    tr, va, te = split_real_eating_aireation(real_ea_rows, force_train=force_train)
-    train += tr
-    val += va
-    test += te
-    print(f"  -> train={len(tr)} val={len(va)} test={len(te)}")
+    forced_seen = {r["session"] for r in reales + real_ea_rows if r["session"] in force_train}
+
+    # eating_aireation real entra al reparto por sesion junto con las demas
+    # clases SOLO si tiene sesiones suficientes; si no, salvavidas por clip.
+    ea_sessions = set(r["session"] for r in real_ea_rows)
+    ea_por_clip = len(ea_sessions) < 3
+    if ea_por_clip:
+        print(f"[aviso] solo {len(ea_sessions)} sesion(es) real(es) de eating_aireation -- se reparte "
+              "por CLIP individual (val/test un poco optimistas). Etiqueta mas sesiones.")
+    else:
+        reales += real_ea_rows
+
+    asignacion = assign_sessions_stratified(reales, force_train=force_train)
+    train = [r for r in reales if asignacion[r["session"]] == "train"]
+    val = [r for r in reales if asignacion[r["session"]] == "val"]
+    test = [r for r in reales if asignacion[r["session"]] == "test"]
+    imprimir_reparto(reales, asignacion)
+
+    if ea_por_clip:
+        tr, va, te = split_eating_aireation_by_clip(real_ea_rows, force_train=force_train)
+        train += tr
+        val += va
+        test += te
+        print(f"  eating_aireation por clip -> train={len(tr)} val={len(va)} test={len(te)}")
 
     synth_rows = load_synth_manifest(SYNTH_OUTPUT_DIR)
     print(f"eating_aireation (sintetico): {len(synth_rows)} clips -> 100% train")

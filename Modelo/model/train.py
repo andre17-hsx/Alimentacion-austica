@@ -159,7 +159,14 @@ def main():
             os.path.join(MODEL_OUT_DIR, "best_model.keras"),
             monitor=monitor, save_best_only=True,
         ),
-        tf.keras.callbacks.EarlyStopping(monitor=monitor, patience=patience, restore_best_weights=True),
+        # restore_best_weights=False a proposito: con True, fit() recargaba los
+        # pesos de la mejor epoca antes de terminar y final_model.keras quedaba
+        # IGUAL a best_model.keras -- el modelo de la ultima epoca no existia en
+        # disco. Y val_loss es muy ruidoso (una corrida real: 2.2, 1.5, 3.3,
+        # 0.7, 0.9, 2.1, 2.9...), asi que "mejor epoca" puede ser una temprana
+        # a medio entrenar (paso: epoca 4 de 14, con 95% en train). Ahora salen
+        # dos modelos por corrida y evaluate.py se corre sobre ambos.
+        tf.keras.callbacks.EarlyStopping(monitor=monitor, patience=patience, restore_best_weights=False),
         tf.keras.callbacks.ReduceLROnPlateau(monitor=monitor, factor=0.5, patience=5),
         tf.keras.callbacks.CSVLogger(os.path.join(MODEL_OUT_DIR, "training_log.csv")),
         EpochProgress(monitor, patience),
@@ -170,8 +177,9 @@ def main():
 
     final_path = os.path.join(MODEL_OUT_DIR, "final_model.keras")
     model.save(final_path)
-    print(f"\nModelo final guardado en {final_path}")
+    print(f"\nModelo de la ULTIMA epoca guardado en {final_path}")
     print(f"Mejor checkpoint (segun {monitor}) en {os.path.join(MODEL_OUT_DIR, 'best_model.keras')}")
+    print("Son dos modelos distintos: evalua ambos con evaluate.py --model final|best")
 
 
 if __name__ == "__main__":

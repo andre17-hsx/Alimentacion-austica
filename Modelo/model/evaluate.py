@@ -98,7 +98,13 @@ def evaluate(csv_path, model):
 
 
 def main():
-    model_path = os.path.join(MODEL_OUT_DIR, "best_model.keras")
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", default="best", choices=["best", "final"],
+                     help="best = mejor epoca segun val_loss; final = ultima epoca (default best)")
+    args = ap.parse_args()
+
+    model_path = os.path.join(MODEL_OUT_DIR, f"{args.model}_model.keras")
     if not os.path.exists(model_path):
         raise SystemExit(f"No existe {model_path}. Corre train.py primero.")
     print(f"Cargando modelo desde {model_path}...")

@@ -191,11 +191,19 @@ def main():
     if args.min_prob != 0.5:
         suffix += f"_min{args.min_prob:g}"
     out_path = os.path.join(SPLITS_DIR, f"eating_false_positives_{args.split}{suffix}.csv")
+    # Agrupado por sesion/hidrofono y en orden cronologico, para escuchar por
+    # tramos; la probabilidad va como columna, no como orden.
+    def _orden(i):
+        ts = timestamp_from_path(rows[i]["file"])
+        return (rows[i]["session"], rows[i]["hydrophone"], ts is None, ts or 0)
     with open(out_path, "w", newline="", encoding="utf-8") as fh:
         writer = csv.writer(fh)
-        writer.writerow(["file", "session", "hydrophone", "prob_eating"])
-        for i in sorted(fp_idx, key=lambda i: -prob_eating[i]):
-            writer.writerow([rows[i]["file"], rows[i]["session"], rows[i]["hydrophone"], f"{prob_eating[i]:.4f}"])
+        writer.writerow(["session", "hydrophone", "hora", "prob_eating", "file"])
+        for i in sorted(fp_idx, key=_orden):
+            ts = timestamp_from_path(rows[i]["file"])
+            hora = f"{ts:%H:%M:%S}" if ts else ""
+            writer.writerow([rows[i]["session"], rows[i]["hydrophone"], hora,
+                             f"{prob_eating[i]:.4f}", rows[i]["file"]])
     print(f"\nLista completa ({len(fp_idx)} archivos) guardada en {out_path}")
 
 
