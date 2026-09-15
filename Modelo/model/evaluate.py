@@ -100,13 +100,17 @@ def evaluate(csv_path, model):
 def main():
     import argparse
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", default="best", choices=["best", "final"],
-                     help="best = mejor epoca segun val_loss; final = ultima epoca (default best)")
+    ap.add_argument("--model", default="best",
+                     help="best = mejor epoca segun val_loss; final = ultima epoca (default best); "
+                          "o la ruta a un .keras cualquiera (ej. un modelo anterior guardado aparte)")
     args = ap.parse_args()
 
-    model_path = os.path.join(MODEL_OUT_DIR, f"{args.model}_model.keras")
+    if args.model in ("best", "final"):
+        model_path = os.path.join(MODEL_OUT_DIR, f"{args.model}_model.keras")
+    else:
+        model_path = args.model
     if not os.path.exists(model_path):
-        raise SystemExit(f"No existe {model_path}. Corre train.py primero.")
+        raise SystemExit(f"No existe {model_path}. Corre train.py primero o revisa la ruta.")
     print(f"Cargando modelo desde {model_path}...")
     model = tf.keras.models.load_model(model_path)
     print("Modelo cargado.")

@@ -113,9 +113,58 @@ class AireadorDetector:
         return env >= self.threshold_db
 
 
+def tabla_por_sesion(threshold, clases, limit_por_sesion, seed):
+    """Energia en banda por (clase, sesion) contra el umbral calibrado.
+
+    Se agrego cuando un reentrenamiento salio con la cabeza de aireador
+    diciendo ON a la mitad de los clips OFF de val y test (precision 0.6,
+    recall 1.0) tras agregar ~900 clips a repose_aireation y ~1400 a
+    eating_aireation_real. Si una sesion etiquetada como ON tiene la energia
+    del lado OFF (o al reves), el modelo aprende que el fondo silencioso es
+    aireador, y eso explica exactamente ese patron. La tabla lo muestra sin
+    escuchar nada: '% ON' es la fraccion de clips de esa sesion que el umbral
+    clasifica como aireador encendido; en una clase *_aireation deberia
+    rondar 100%, en eating/repose 0%.
+
+    Muestrea hasta limit_por_sesion clips por sesion (welch sobre 17k clips
+    tarda); con 40 por sesion la media por sesion ya es estable."""
+    from audio_io import session_key_from_path, sample_paths
+    print(f"\n{'clase':22s} {'sesion':12s} {'n':>5s} {'media dB':>9s} {'std':>5s} {'% ON':>6s}  esperado")
+    for cls, esperado_on in clases:
+        por_sesion = {}
+        for p in list_class_wavs(ROOT_DIR, cls):
+            por_sesion.setdefault(session_key_from_path(p), []).append(p)
+        for ses in sorted(por_sesion):
+            paths = sample_paths(por_sesion[ses], limit_por_sesion, seed=seed)
+            _, vals = _safe_band_energies(paths)
+            if len(vals) == 0:
+                continue
+            pct_on = 100.0 * (vals >= threshold).mean()
+            esperado = "ON" if esperado_on else "OFF"
+            raro = (pct_on < 50) if esperado_on else (pct_on >= 50)
+            marca = "  <-- REVISAR" if raro else ""
+            print(f"{cls:22s} {ses:12s} {len(vals):5d} {vals.mean():9.1f} {vals.std():5.1f} {pct_on:5.0f}%  {esperado}{marca}")
+
+
 if __name__ == "__main__":
+    import argparse
+    from config import CLASS_EATING, CLASS_EATING_AIREATION_REAL, RANDOM_SEED
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--por-sesion", type=int, default=None, metavar="N",
+                    help="ademas de calibrar, imprimir energia por sesion para las 4 clases, "
+                         "muestreando hasta N clips por sesion (ej. 40)")
+    args = ap.parse_args()
+
     off_paths = list_class_wavs(ROOT_DIR, CLASS_REPOSE)
     on_paths = list_class_wavs(ROOT_DIR, CLASS_REPOSE_AIREATION)
     if not off_paths or not on_paths:
         raise SystemExit(f"Faltan datos: Repose={len(off_paths)} Repose_aireation={len(on_paths)}")
     detector = AireadorDetector.fit(off_paths, on_paths)
+
+    if args.por_sesion:
+        tabla_por_sesion(detector.threshold_db, [
+            (CLASS_REPOSE, False),
+            (CLASS_EATING, False),
+            (CLASS_REPOSE_AIREATION, True),
+            (CLASS_EATING_AIREATION_REAL, True),
+        ], args.por_sesion, RANDOM_SEED)
