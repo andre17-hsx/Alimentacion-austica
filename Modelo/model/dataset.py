@@ -5,7 +5,9 @@ binarias independientes (aireador, eating) para las 2 cabezas del modelo.
 """
 import os
 import sys
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # repo root, para importar config
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, _REPO_ROOT)                                # config, audio_io
+sys.path.insert(0, os.path.join(_REPO_ROOT, "data_pipeline"))  # preprocess
 
 import csv
 from collections import Counter
@@ -14,8 +16,9 @@ import numpy as np
 import tensorflow as tf
 
 from config import BATCH_SIZE, RANDOM_SEED
-from tf_features import extract_features
+from tf_features import extract_features_cached
 from audio_io import try_load_wav
+from build_aux_cache import aux_matrix_for  # splits/aux_cache.csv, ver build_aux_cache.py
 
 # label -> (aireador_on, eating_on)
 LABEL_TO_BINARY = {
@@ -80,20 +83,21 @@ def build_dataset(csv_path, shuffle=False, batch_size=BATCH_SIZE, weighted=False
     files = [r["file"] for r in rows]
     aireador_labels = np.array([LABEL_TO_BINARY[r["label"]][0] for r in rows], dtype=np.float32)
     eating_labels = np.array([LABEL_TO_BINARY[r["label"]][1] for r in rows], dtype=np.float32)
+    aux_matrix = aux_matrix_for(files)
 
     if weighted:
         sample_weights = np.array(compute_sample_weights(rows), dtype=np.float32)
-        ds = tf.data.Dataset.from_tensor_slices((files, aireador_labels, eating_labels, sample_weights))
+        ds = tf.data.Dataset.from_tensor_slices((files, aux_matrix, aireador_labels, eating_labels, sample_weights))
 
-        def _map(path, a, e, w):
-            spec, aux = extract_features(path)
+        def _map(path, aux_in, a, e, w):
+            spec, aux = extract_features_cached(path, aux_in)
             x = {"log_mel_spectrogram": spec, "aux_features": aux}
             return x, {"aireador": a, "eating": e}, {"aireador": w, "eating": w}
     else:
-        ds = tf.data.Dataset.from_tensor_slices((files, aireador_labels, eating_labels))
+        ds = tf.data.Dataset.from_tensor_slices((files, aux_matrix, aireador_labels, eating_labels))
 
-        def _map(path, a, e):
-            spec, aux = extract_features(path)
+        def _map(path, aux_in, a, e):
+            spec, aux = extract_features_cached(path, aux_in)
             x = {"log_mel_spectrogram": spec, "aux_features": aux}
             return x, {"aireador": a, "eating": e}
 

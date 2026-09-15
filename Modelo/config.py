@@ -35,7 +35,13 @@ HYDROPHONE_FILENAME_REGEX = re.compile(r"^(\d+)test_")
 TARGET_SR = 44100  # si tus archivos ya estan a 44100, no se resamplea
 
 # --- Bandas usadas por el detector de aireador (Etapa A) ---
-AIREADOR_BAND_HZ = (700, 8000)
+# 700-4000 Hz, definida por el usuario. Antes era (700, 8000): la tabla por
+# sesion de aireador_detector.py mostro que esa banda se contamina con los
+# clicks de masticacion (que viven de 2 kHz en adelante), asi que 20 sesiones
+# de eating salian como "aireador ON" sin aireador. Cortando en 4 kHz queda
+# casi fuera de la banda de eating. Tambien es la banda de la feature
+# auxiliar aireador_db que ve la cabeza de aireador del modelo.
+AIREADOR_BAND_HZ = (700, 4000)
 AIREADOR_WIN_S = 1.0
 AIREADOR_HOP_S = 0.5
 

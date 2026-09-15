@@ -74,7 +74,7 @@ def main():
     # Se declara una sola vez y se comparte con EpochProgress, para que la
     # paciencia que se REPORTA no pueda quedar desfasada de la que realmente
     # corta el entrenamiento.
-    patience = 10
+    patience = 5
 
     class EpochProgress(tf.keras.callbacks.Callback):
         """Una linea compacta por epoca (ademas de la barra de Keras), pensada

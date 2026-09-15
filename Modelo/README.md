@@ -73,6 +73,7 @@ pipeline/
 │   ├── augment_mix.py          # Etapa C: genera eating_aireation sintetico
 │   └── split_dataset.py        # arma train/val/test sin data leakage
 └── model/                   # entrenamiento (requiere TensorFlow)
+    ├── aux_features.py          # las 4 features auxiliares en numpy (unica implementacion)
     ├── tf_features.py          # WAV -> log-mel spectrogram (tf.signal)
     ├── model.py                 # arquitectura CNN de 2 cabezas
     ├── dataset.py                # tf.data.Dataset desde los CSV de split
@@ -97,8 +98,10 @@ pipeline/
 | `data_pipeline/validate_intensity_index.py` | Valida/calibra el índice contra todo el dataset etiquetado, **separando por régimen de aireador** (el índice no es comparable entre ON y OFF). Reporta percentiles, AUC y mejor umbral por régimen. Sin TensorFlow | las 4 carpetas de clase | reporte en consola + CSV opcional (`--out-csv`) |
 | `data_pipeline/augment_mix.py` | Etapa C: genera `eating_aireation` sintético mezclando aditivamente Eating + Repose_aireation (mismo hidrófono, SNR/offset aleatorios) | `ultramix_eating`, `ultramix_repose_aireation` | WAVs sintéticos + `manifest.csv` de trazabilidad |
 | `data_pipeline/split_dataset.py` | Arma `train/val/test` agrupando por sesión (evita data leakage). Sintético → 100% train; real de eating_aireation → train/val/test por sesión (o por clip si hay <3 sesiones) | carpetas de clase + manifest sintético | `splits/{train,val,test}.csv` |
-| `model/tf_features.py` | Convierte un WAV en (log-mel spectrogram de tamaño fijo, features auxiliares — kurtosis del clip) | ruta `.wav` | `(tensor (frames, N_MELS, 1), tensor (N_AUX_FEATURES,))` |
-| `model/model.py` | Arquitectura CNN de 2 inputs (espectrograma + aux) con backbone compartido + 2 cabezas binarias (`aireador`, `eating`) | — | `tf.keras.Model` |
+| `data_pipeline/build_aux_cache.py` | Precalcula las 4 features auxiliares de todos los clips de los splits y las guarda en `splits/aux_cache.csv`, para que el entrenamiento no las recalcule en cada época (cada WAV se abría dos veces por muestra). Incremental: solo calcula los clips nuevos. En paralelo, sin TensorFlow | `splits/*.csv` | `splits/aux_cache.csv` |
+| `model/aux_features.py` | Única implementación (numpy) de las features auxiliares, en orden fijo `AUX_NAMES`: `aireador_db` (energía 700–4000 Hz), `kurtosis`, `click_rate_hz`, `ratio_db`. La usan la caché y la inferencia | ruta `.wav` | array `(N_AUX_FEATURES,)` |
+| `model/tf_features.py` | Convierte un WAV en (log-mel spectrogram de tamaño fijo, features auxiliares). `extract_features()` calcula todo (inferencia); `extract_features_cached()` recibe las aux desde la caché (entrenamiento) | ruta `.wav` | `(tensor (frames, N_MELS, 1), tensor (N_AUX_FEATURES,))` |
+| `model/model.py` | Arquitectura CNN de 2 inputs (espectrograma + aux) con backbone compartido + 2 cabezas binarias. La cabeza `aireador` ve `[aireador_db, kurtosis, click_rate_hz]`; la cabeza `eating` ve las 4 auxiliares | — | `tf.keras.Model` |
 | `model/dataset.py` | Arma `tf.data.Dataset` desde los CSV de split (input como dict `{log_mel_spectrogram, aux_features}`), con balanceo de clases por peso inverso de frecuencia | `splits/*.csv` | dataset de (dict de inputs, etiquetas) |
 | `model/sanity_check.py` | Verificación rápida de formas/tipos antes de entrenar (segundos, no entrena) | 1 clip de ejemplo | reporte en consola |
 | `model/train.py` | Entrena el modelo (early stopping, checkpoint del mejor modelo, log CSV) | `splits/train.csv`, `splits/val.csv` | `trained_model/best_model.keras`, `final_model.keras` |
@@ -150,6 +153,12 @@ py -3.12 data_pipeline/augment_mix.py --n-per-hydrophone 300
 
 # 6. Construir splits train/val/test (sintetico -> train, real -> val/test)
 py -3.12 data_pipeline/split_dataset.py
+
+# 6b. Precalcular las features auxiliares de los splits (sin TensorFlow, en
+#     paralelo). Si se salta, train.py las calcula al vuelo y avisa; con la
+#     cache cada epoca abre cada WAV una sola vez. Incremental: volver a
+#     correrlo tras agregar sesiones solo calcula las nuevas.
+py -3.12 data_pipeline/build_aux_cache.py --workers 4
 
 # 7. Verificacion rapida de formas/tipos (SIEMPRE antes de entrenar)
 py -3.12 model/sanity_check.py

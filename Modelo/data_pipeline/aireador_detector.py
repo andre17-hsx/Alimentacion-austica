@@ -153,12 +153,21 @@ if __name__ == "__main__":
     ap.add_argument("--por-sesion", type=int, default=None, metavar="N",
                     help="ademas de calibrar, imprimir energia por sesion para las 4 clases, "
                          "muestreando hasta N clips por sesion (ej. 40)")
+    ap.add_argument("--limit", type=int, default=None,
+                    help="calibrar el umbral con una muestra aleatoria de hasta N clips por clase "
+                         "en vez de todos (~10k clips tardan media hora o mas; con 400 por clase "
+                         "el umbral sale igual, la separacion ON/OFF es de 10-15 dB)")
     args = ap.parse_args()
 
     off_paths = list_class_wavs(ROOT_DIR, CLASS_REPOSE)
     on_paths = list_class_wavs(ROOT_DIR, CLASS_REPOSE_AIREATION)
     if not off_paths or not on_paths:
         raise SystemExit(f"Faltan datos: Repose={len(off_paths)} Repose_aireation={len(on_paths)}")
+    if args.limit:
+        from audio_io import sample_paths
+        off_paths = sample_paths(off_paths, args.limit, seed=RANDOM_SEED)
+        on_paths = sample_paths(on_paths, args.limit, seed=RANDOM_SEED)
+        print(f"Calibrando con muestra de {len(off_paths)} OFF + {len(on_paths)} ON clips...")
     detector = AireadorDetector.fit(off_paths, on_paths)
 
     if args.por_sesion:

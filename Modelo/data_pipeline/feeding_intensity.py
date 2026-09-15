@@ -92,7 +92,7 @@ from scipy import signal
 
 from config import (
     CLICK_BAND_HZ, REFERENCE_BAND_HZ, INTENSITY_WIN_S, INTENSITY_FLOOR_PERCENTILE,
-    INTENSITY_ACTIVE_DB, INTENSITY_THRESHOLDS, INTENSITY_SCALE_ANCHORS,
+    INTENSITY_ACTIVE_DB, INTENSITY_THRESHOLDS, INTENSITY_SCALE_ANCHORS, AIREADOR_BAND_HZ,
 )
 from audio_io import load_wav
 
@@ -148,6 +148,15 @@ def intensity_from_array(x, sr):
       prominence_db -- cuanto superan al piso las ventanas activas (mediana).
       floor_db    -- piso de ruido estimado, util para diagnostico.
       n_windows   -- cuantas ventanas se analizaron.
+      aireador_db -- energia absoluta (dB) en AIREADOR_BAND_HZ (700-4000 Hz),
+                     del mismo Welch que ratio_db. Es la medida que
+                     aireador_detector.py usa para separar ON/OFF (~10-15 dB
+                     de separacion). Se agrego como feature auxiliar para la
+                     cabeza de aireador del modelo, que hasta entonces solo
+                     veia la CNN y aprendio "fondo tranquilo = ON" al entrar
+                     sesiones con aireador debil. Absoluta, no cociente: NO es
+                     comparable entre hidrofonos con distinta ganancia; el
+                     modelo la normaliza con BatchNormalization.
     """
     x = np.asarray(x, dtype=np.float64)
     x = x - np.mean(x)
@@ -158,7 +167,8 @@ def intensity_from_array(x, sr):
         # clip demasiado corto para medir densidad de actividad
         return dict(pct_active=0.0, prominence_db=0.0, ratio_db=float("-inf"),
                     floor_db=float("-inf"), n_windows=n_windows,
-                    click_rate_hz=0.0, click_regularity_cv=float("nan"))
+                    click_rate_hz=0.0, click_regularity_cv=float("nan"),
+                    aireador_db=float("-inf"))
 
     xb = _bandpass(x, sr, CLICK_BAND_HZ)
     trimmed = xb[:n_windows * win].reshape(n_windows, win)
@@ -195,10 +205,12 @@ def intensity_from_array(x, sr):
     click_p = float(np.sum(pxx[(f >= CLICK_BAND_HZ[0]) & (f < CLICK_BAND_HZ[1])]))
     ref_p = float(np.sum(pxx[(f >= REFERENCE_BAND_HZ[0]) & (f < REFERENCE_BAND_HZ[1])]))
     ratio_db = 10 * np.log10((click_p + 1e-20) / (ref_p + 1e-20))
+    aire_p = float(np.sum(pxx[(f >= AIREADOR_BAND_HZ[0]) & (f < AIREADOR_BAND_HZ[1])]))
+    aireador_db = 10 * np.log10(aire_p + 1e-20)
 
     return dict(pct_active=pct_active, prominence_db=prominence_db, ratio_db=ratio_db,
                 floor_db=floor_db, n_windows=n_windows, click_rate_hz=click_rate_hz,
-                click_regularity_cv=click_regularity_cv)
+                click_regularity_cv=click_regularity_cv, aireador_db=aireador_db)
 
 
 def feeding_intensity(path):
