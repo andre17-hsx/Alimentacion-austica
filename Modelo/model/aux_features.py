@@ -22,9 +22,11 @@ limitado eso es pedir mucho.
                    inmune a que algo contamine la banda de referencia (caso
                    real: un tono de equipo hundio ratio_db con clicks
                    intactos).
-  aireador_db   -- energia absoluta en AIREADOR_BAND_HZ (700-4000 Hz). Para la
-                   cabeza de aireador, que solo veia la CNN y aprendio "fondo
-                   tranquilo = ON" al entrar sesiones con aireador debil (ver
+  aireador_db   -- fraccion (dB) de la potencia del clip en AIREADOR_BAND_HZ
+                   (700-4000 Hz). Para la cabeza de aireador, que solo veia la
+                   CNN y aprendio "fondo tranquilo = ON" al entrar sesiones con
+                   aireador debil. Relativa a la potencia total, no absoluta,
+                   para que no dependa de la ganancia del hidrofono (ver
                    feeding_intensity.intensity_from_array).
 
 ratio_db/click_rate/aireador_db se calculan sobre el audio CRUDO (sin
@@ -55,11 +57,22 @@ N_AUX_BASE = len(AUX_NAMES)
 N_AUX_AIREADOR = 3
 
 # --- Contexto temporal: auxiliares de los clips vecinos ---
-# Lo que entra al modelo NO son solo las 4 del clip: se le concatenan las 4 de
-# cada uno de los N_VECINOS clips ANTERIORES (mismo hidrofono, misma sesion,
-# sin hueco > MAX_GAP_S) y un contador n_vecinos (0..N_VECINOS). La idea: un
-# clip alto tras dos altos vale mas que uno alto tras dos bajos, y que lo
-# aprenda el modelo con criterio en vez de suavizarlo a ciegas afuera.
+# Lo que entra al modelo NO son solo las 4 del clip: se le concatenan las
+# VECINO_AUX_NAMES de cada uno de los N_VECINOS clips ANTERIORES (mismo
+# hidrofono, misma sesion, sin hueco > MAX_GAP_S) y un contador n_vecinos
+# (0..N_VECINOS). La idea: un clip alto tras dos altos vale mas que uno alto
+# tras dos bajos, y que lo aprenda el modelo con criterio en vez de suavizarlo
+# a ciegas afuera.
+#
+# De los vecinos van SOLO click_rate_hz y ratio_db, no las 4. La primera
+# corrida con vecinos (sept-2026) copiaba las 4 y colapso en val (eating a
+# todo). diagnose_aux_session_fingerprint.py mostro por que: aireador_db
+# (absoluta entonces) y kurtosis varian mas ENTRE sesiones que entre
+# eating/repose dentro de una sesion (kurtosis: la clase explica 0.1% de su
+# varianza en regimen OFF, la sesion 44%). Una copia de una huella de sesion
+# ya es un riesgo; tres copias hacen trivial memorizar sesion -> etiqueta.
+# click_rate_hz (clase 60%, |d| 2.7 dentro de sesion) y ratio_db son las que
+# de verdad cambian con eating, que es lo que el contexto tiene que aportar.
 #
 # Vecino que falta (primer clip de la sesion, hueco) se rellena con los
 # valores del clip ACTUAL -- el modelo ve "sin cambio" -- y n_vecinos le dice
@@ -71,10 +84,12 @@ N_AUX_AIREADOR = 3
 #
 # La cache (aux_cache.csv) guarda SOLO las 4 base; el contexto se arma al
 # cargar (dataset.contexto_para_rows) o al vuelo (Monitor/predict.py con
-# HistorialVecinos). Cambiar N_VECINOS no invalida la cache.
+# HistorialVecinos). Cambiar N_VECINOS o VECINO_AUX_NAMES no invalida la cache.
 N_VECINOS = 2
+VECINO_AUX_NAMES = ("click_rate_hz", "ratio_db")
+_VECINO_IDX = [AUX_NAMES.index(n) for n in VECINO_AUX_NAMES]
 MODEL_AUX_NAMES = tuple(AUX_NAMES) + tuple(
-    f"{n}_prev{k}" for k in range(1, N_VECINOS + 1) for n in AUX_NAMES
+    f"{n}_prev{k}" for k in range(1, N_VECINOS + 1) for n in VECINO_AUX_NAMES
 ) + ("n_vecinos",)
 N_AUX_FEATURES = len(MODEL_AUX_NAMES)  # lo que espera la entrada aux_features del modelo
 
@@ -84,12 +99,13 @@ def armar_contexto(actual, previos):
 
     actual:  array (N_AUX_BASE,) del clip.
     previos: lista de arrays (N_AUX_BASE,) de los clips anteriores, el MAS
-             RECIENTE primero; puede tener menos de N_VECINOS (o estar vacia)."""
+             RECIENTE primero; puede tener menos de N_VECINOS (o estar vacia).
+             Se les toman solo las columnas VECINO_AUX_NAMES."""
     actual = np.asarray(actual, dtype=np.float32).reshape(N_AUX_BASE)
-    previos = [np.asarray(p, dtype=np.float32).reshape(N_AUX_BASE) for p in previos[:N_VECINOS]]
+    previos = [np.asarray(p, dtype=np.float32).reshape(N_AUX_BASE)[_VECINO_IDX] for p in previos[:N_VECINOS]]
     n = len(previos)
     while len(previos) < N_VECINOS:
-        previos.append(actual)
+        previos.append(actual[_VECINO_IDX])
     return np.concatenate([actual] + previos + [np.array([n], dtype=np.float32)])
 
 
@@ -135,9 +151,11 @@ def cache_firma():
     Se guarda en cada fila de splits/aux_cache.csv; una fila cuya firma no
     coincide se recalcula. Si cambias algo de config que afecte a estas
     features y no esta aqui, la cache devolvera valores viejos sin avisar --
-    agrega el parametro a esta lista."""
+    agrega el parametro a esta lista. `formula` es un numero de version que se
+    sube a mano cuando cambia el CALCULO de una feature sin cambiar su nombre
+    ni la config (v2: aireador_db paso de absoluta a relativa, sept-2026)."""
     return "|".join([
-        f"aux={','.join(AUX_NAMES)}",
+        f"aux={','.join(AUX_NAMES)}", "formula=2",
         describe_preprocess(),
         f"n_samples={N_SAMPLES}",
         f"click={CLICK_BAND_HZ}", f"ref={REFERENCE_BAND_HZ}", f"aire={AIREADOR_BAND_HZ}",

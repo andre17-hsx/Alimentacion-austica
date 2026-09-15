@@ -148,15 +148,21 @@ def intensity_from_array(x, sr):
       prominence_db -- cuanto superan al piso las ventanas activas (mediana).
       floor_db    -- piso de ruido estimado, util para diagnostico.
       n_windows   -- cuantas ventanas se analizaron.
-      aireador_db -- energia absoluta (dB) en AIREADOR_BAND_HZ (700-4000 Hz),
-                     del mismo Welch que ratio_db. Es la medida que
-                     aireador_detector.py usa para separar ON/OFF (~10-15 dB
-                     de separacion). Se agrego como feature auxiliar para la
-                     cabeza de aireador del modelo, que hasta entonces solo
-                     veia la CNN y aprendio "fondo tranquilo = ON" al entrar
-                     sesiones con aireador debil. Absoluta, no cociente: NO es
-                     comparable entre hidrofonos con distinta ganancia; el
-                     modelo la normaliza con BatchNormalization.
+      aireador_db -- fraccion (dB) de la potencia del clip que cae en
+                     AIREADOR_BAND_HZ (700-4000 Hz): 10*log10(P_banda /
+                     P_total), del mismo Welch que ratio_db. Siempre <= 0. Es
+                     la medida que separa ON/OFF (aireador_detector.py) y va
+                     como auxiliar a la cabeza de aireador del modelo, que solo
+                     con la CNN aprendio "fondo tranquilo = ON" al entrar
+                     sesiones con aireador debil.
+                     Fue ABSOLUTA (10*log10(P_banda)) hasta sept-2026 y se
+                     hizo relativa porque, medida por sesion
+                     (diagnose_aux_session_fingerprint.py), la dispersion
+                     entre sesiones por ganancia del hidrofono (std 4.3 dB) era
+                     igual al salto eating-repose dentro de una sesion, y en
+                     regimen ON la clase explicaba el 0% de su varianza: el
+                     modelo la usaba como huella de sesion, no como senal.
+                     Dividir por la potencia total quita la ganancia.
     """
     x = np.asarray(x, dtype=np.float64)
     x = x - np.mean(x)
@@ -206,7 +212,8 @@ def intensity_from_array(x, sr):
     ref_p = float(np.sum(pxx[(f >= REFERENCE_BAND_HZ[0]) & (f < REFERENCE_BAND_HZ[1])]))
     ratio_db = 10 * np.log10((click_p + 1e-20) / (ref_p + 1e-20))
     aire_p = float(np.sum(pxx[(f >= AIREADOR_BAND_HZ[0]) & (f < AIREADOR_BAND_HZ[1])]))
-    aireador_db = 10 * np.log10(aire_p + 1e-20)
+    total_p = float(np.sum(pxx))
+    aireador_db = 10 * np.log10((aire_p + 1e-20) / (total_p + 1e-20))
 
     return dict(pct_active=pct_active, prominence_db=prominence_db, ratio_db=ratio_db,
                 floor_db=floor_db, n_windows=n_windows, click_rate_hz=click_rate_hz,

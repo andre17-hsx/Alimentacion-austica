@@ -32,7 +32,8 @@ sys.path.insert(0, os.path.join(_R, "model"))
 sys.path.insert(0, os.path.join(_R, "data_pipeline"))
 
 import build_aux_cache as bac
-from aux_features import AUX_NAMES, N_AUX_BASE, N_AUX_FEATURES, N_VECINOS, aux_features_np, cache_firma, armar_contexto, HistorialVecinos
+from aux_features import (AUX_NAMES, N_AUX_BASE, N_AUX_FEATURES, N_VECINOS, VECINO_AUX_NAMES,
+                          aux_features_np, cache_firma, armar_contexto, HistorialVecinos)
 
 SR = 44100
 
@@ -102,6 +103,24 @@ def test_clip_con_clicks_y_sin_clicks_se_distinguen(clips, cache_path):
     i_click = AUX_NAMES.index("click_rate_hz")
     assert m[0, i_click] > 2.0      # con clicks
     assert m[1, i_click] < 0.5      # sin clicks
+
+
+def test_aireador_db_es_relativa_a_la_ganancia(tmp_path):
+    """aireador_db es fraccion de la potencia total: el mismo audio con 10x
+    de ganancia (otro hidrofono, otro dia) da el MISMO valor, y siempre es
+    <= 0 dB. Con la version absoluta subia 20 dB, y eso es lo que el modelo
+    memorizaba como huella de sesion."""
+    from feeding_intensity import intensity_from_array
+    rng = np.random.default_rng(0)
+    x = rng.normal(0, 0.01, SR * 10)
+    a = intensity_from_array(x, SR)["aireador_db"]
+    b = intensity_from_array(x * 10, SR)["aireador_db"]
+    assert a <= 0.0
+    assert abs(a - b) < 1e-6
+    # y sigue viendo al aireador: un tono dentro de 700-4000 Hz sube la fraccion
+    t = np.arange(SR * 10) / SR
+    c = intensity_from_array(x + 0.05 * np.sin(2 * np.pi * 1500 * t), SR)["aireador_db"]
+    assert c > a + 3.0
 
 
 def test_firma_distinta_se_recalcula(clips, cache_path):
@@ -226,17 +245,22 @@ def _ts(h, m, s):
 
 
 def test_armar_contexto_rellena_con_el_actual():
+    """De los vecinos solo van las columnas VECINO_AUX_NAMES (click_rate_hz,
+    ratio_db), no las 4; el clip actual va completo."""
     a = np.array([1, 2, 3, 4], dtype=np.float32)
     p1 = np.array([10, 20, 30, 40], dtype=np.float32)
     p2 = np.array([100, 200, 300, 400], dtype=np.float32)
-    assert N_AUX_FEATURES == N_AUX_BASE * (1 + N_VECINOS) + 1
+    idx = [AUX_NAMES.index(n) for n in VECINO_AUX_NAMES]
+    assert VECINO_AUX_NAMES == ("click_rate_hz", "ratio_db")
+    assert "aireador_db" not in VECINO_AUX_NAMES and "kurtosis" not in VECINO_AUX_NAMES
+    assert N_AUX_FEATURES == N_AUX_BASE + len(VECINO_AUX_NAMES) * N_VECINOS + 1
 
     v0 = armar_contexto(a, [])
-    np.testing.assert_array_equal(v0, np.concatenate([a, a, a, [0]]))
+    np.testing.assert_array_equal(v0, np.concatenate([a, a[idx], a[idx], [0]]))
     v1 = armar_contexto(a, [p1])
-    np.testing.assert_array_equal(v1, np.concatenate([a, p1, a, [1]]))
+    np.testing.assert_array_equal(v1, np.concatenate([a, p1[idx], a[idx], [1]]))
     v2 = armar_contexto(a, [p1, p2])
-    np.testing.assert_array_equal(v2, np.concatenate([a, p1, p2, [2]]))
+    np.testing.assert_array_equal(v2, np.concatenate([a, p1[idx], p2[idx], [2]]))
     # mas vecinos de los que caben: se usan los N_VECINOS mas recientes
     v3 = armar_contexto(a, [p1, p2, a * 7])
     np.testing.assert_array_equal(v3, v2)
@@ -258,12 +282,16 @@ def test_contexto_para_rows_respeta_secuencias():
     assert ctx.shape == (5, N_AUX_FEATURES)
     n_vec = ctx[:, -1]
     np.testing.assert_array_equal(n_vec, [0, 1, 2, 0, 0])
+    idx = [AUX_NAMES.index(n) for n in VECINO_AUX_NAMES]
+    nv = len(idx)
+    prev1 = slice(N_AUX_BASE, N_AUX_BASE + nv)
+    prev2 = slice(N_AUX_BASE + nv, N_AUX_BASE + 2 * nv)
     # clip 2: prev1 = clip 1, prev2 = clip 0
-    np.testing.assert_array_equal(ctx[2, N_AUX_BASE:2 * N_AUX_BASE], base[1])
-    np.testing.assert_array_equal(ctx[2, 2 * N_AUX_BASE:3 * N_AUX_BASE], base[0])
+    np.testing.assert_array_equal(ctx[2, prev1], base[1][idx])
+    np.testing.assert_array_equal(ctx[2, prev2], base[0][idx])
     # clip 3 (tras hueco) y clip 4 (otro hidrofono): rellenos con ellos mismos
-    np.testing.assert_array_equal(ctx[3, N_AUX_BASE:2 * N_AUX_BASE], base[3])
-    np.testing.assert_array_equal(ctx[4, N_AUX_BASE:2 * N_AUX_BASE], base[4])
+    np.testing.assert_array_equal(ctx[3, prev1], base[3][idx])
+    np.testing.assert_array_equal(ctx[4, prev1], base[4][idx])
     # el orden de rows no importa: barajado da lo mismo por fila
     perm = [4, 2, 0, 3, 1]
     ctx2 = bac.contexto_para_rows([rows[i] for i in perm], base[perm])

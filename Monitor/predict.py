@@ -14,7 +14,8 @@ El modelo tiene DOS entradas (verificado en el grafo del .keras):
     log_mel_spectrogram  (1291, 128, 1)
     aux_features         (N_AUX_FEATURES,) -> las 4 auxiliares del clip
                          (aireador_db, kurtosis, click_rate_hz, ratio_db) +
-                         las de sus 2 clips ANTERIORES + n_vecinos. Ver
+                         click_rate_hz y ratio_db de sus 2 clips ANTERIORES +
+                         n_vecinos. Ver
                          Modelo/model/aux_features.py.
 
 Contexto temporal: el modelo ve las auxiliares de los clips anteriores del

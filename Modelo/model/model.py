@@ -69,7 +69,7 @@ def build_model():
     #
     # BatchNormalization sobre las auxiliares porque tienen escalas muy
     # distintas (log1p-kurtosis ~0-8, ratio_db ~-15 a +12, click_rate_hz ~0-18,
-    # aireador_db ~-100 a -75) y sin normalizar la de mayor magnitud dominaria
+    # aireador_db ~-20 a 0) y sin normalizar la de mayor magnitud dominaria
     # el gradiente de la capa densa. Una sola BN compartida; cada cabeza toma
     # de ahi las columnas que le tocan.
     aux = tf.keras.layers.BatchNormalization(name="aux_norm")(aux_input)
@@ -92,19 +92,28 @@ def build_model():
     a = tf.keras.layers.Dropout(0.3)(a)
     aireador_out = tf.keras.layers.Dense(1, activation="sigmoid", name="aireador")(a)
 
-    # Cabeza de eating: embedding del CNN + TODAS las auxiliares: las 4 del
-    # clip, las 4 de cada uno de sus N_VECINOS clips anteriores y n_vecinos
-    # (ver aux_features.MODEL_AUX_NAMES). kurtosis, ratio_db y click_rate_hz
-    # son los contrastes que separan eating de repose; aireador_db le dice en
-    # que regimen esta, que cambia como leer ratio_db (las anclas de intensidad
-    # son distintas ON/OFF); los vecinos le dan contexto temporal para que un
-    # pico aislado no valga lo mismo que actividad sostenida.
+    # Cabeza de eating: embedding del CNN + kurtosis, click_rate_hz y ratio_db
+    # del clip, las VECINO_AUX_NAMES de cada uno de sus N_VECINOS clips
+    # anteriores y n_vecinos (ver aux_features.MODEL_AUX_NAMES). Esas tres son
+    # los contrastes que separan eating de repose; los vecinos le dan contexto
+    # temporal para que un pico aislado no valga lo mismo que actividad
+    # sostenida.
+    # aireador_db NO entra aqui (es la columna 0, por eso el corte [:, 1:]).
+    # La primera corrida con vecinos (sept-2026) se la daba x3 (clip + 2
+    # vecinos) y colapso en val: era absoluta y su dispersion entre sesiones
+    # (std 4.3 dB por ganancia del hidrofono) igualaba el salto eating-repose
+    # dentro de una sesion, y en regimen ON la clase explicaba 0% de su
+    # varianza -- la cabeza la usaba como huella de sesion
+    # (diagnose_aux_session_fingerprint.py). "En que regimen estoy" ya lo
+    # decide la cabeza de aireador; eating no lo necesita como numero crudo.
     # click_rate_hz reemplazo a pct_active (validado con holdout real que
     # generaliza mucho mejor -- ver el comentario de INTENSITY_THRESHOLDS en
     # config.py); el analisis de la regresion arriba se hizo con pct_active,
     # pero el mecanismo (competencia entre cabezas por una capa compartida)
     # es el mismo motivo por el que las cabezas quedaron separadas.
-    e = tf.keras.layers.Concatenate()([x, aux])
+    assert AUX_NAMES[0] == "aireador_db"
+    aux_e = aux[:, 1:]
+    e = tf.keras.layers.Concatenate()([x, aux_e])
     e = tf.keras.layers.Dense(64, activation="relu", name="eating_dense")(e)
     e = tf.keras.layers.Dropout(0.3)(e)
     eating_out = tf.keras.layers.Dense(1, activation="sigmoid", name="eating")(e)

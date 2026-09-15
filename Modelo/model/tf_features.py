@@ -110,15 +110,15 @@ def extract_features(path, previos=()):
     """Punto de entrada para inferencia (Monitor/predict.py, sanity_check):
     ruta de wav -> (espectrograma, aux). Espectrograma: tensor
     (frames, N_MELS, 1). Aux: tensor (N_AUX_FEATURES,) en el orden de
-    MODEL_AUX_NAMES = las 4 base del clip + las de sus vecinos anteriores +
-    n_vecinos (ver aux_features.armar_contexto).
+    MODEL_AUX_NAMES = las 4 base del clip + click_rate_hz y ratio_db de sus
+    vecinos anteriores + n_vecinos (ver aux_features.armar_contexto).
 
     previos: lista de arrays (N_AUX_BASE,) de los clips anteriores, el mas
     reciente primero. Vacia = sin contexto (se rellena con el propio clip).
     En produccion la mantiene Monitor/predict.py con HistorialVecinos.
 
     Las auxiliares tienen escalas muy distintas (log1p-kurtosis ~0-8, ratio_db
-    ~-15 a +12, click_rate_hz ~0-18, aireador_db ~-100 a -75). No se
+    ~-15 a +12, click_rate_hz ~0-18, aireador_db ~-20 a 0). No se
     normalizan aqui: model.py les pone una BatchNormalization al entrar, que
     aprende la escala de los datos reales en vez de fijarla a mano.
 
