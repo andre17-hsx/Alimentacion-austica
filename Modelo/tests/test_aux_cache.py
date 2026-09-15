@@ -12,7 +12,9 @@ Lo que se garantiza:
   - archivos nuevos se agregan sin recalcular los viejos (incremental);
   - --force recalcula todo;
   - archivos inexistentes/vacios no se cachean;
-  - rutas con espacios y acentos (como los nombres reales) funcionan.
+  - rutas con espacios y acentos (como los nombres reales) funcionan;
+  - el contexto de vecinos respeta secuencias (hidrofono, sesion, hueco) y la
+    inferencia clip a clip (HistorialVecinos) da lo mismo que el batch.
 
 Correr (desde Modelo/): python -m pytest tests -q
 """
@@ -30,7 +32,7 @@ sys.path.insert(0, os.path.join(_R, "model"))
 sys.path.insert(0, os.path.join(_R, "data_pipeline"))
 
 import build_aux_cache as bac
-from aux_features import AUX_NAMES, N_AUX_FEATURES, aux_features_np, cache_firma
+from aux_features import AUX_NAMES, N_AUX_BASE, N_AUX_FEATURES, N_VECINOS, aux_features_np, cache_firma, armar_contexto, HistorialVecinos
 
 SR = 44100
 
@@ -82,7 +84,7 @@ def test_valores_iguales_a_calculo_directo(clips, cache_path):
     _build(cache_path, clips)
     m = bac.aux_matrix_for(clips, cache_path, log=lambda *_: None)
     directo = np.stack([aux_features_np(f) for f in clips])
-    assert m.shape == (3, N_AUX_FEATURES)
+    assert m.shape == (3, N_AUX_BASE)
     # 6 decimales en el CSV
     np.testing.assert_allclose(m, directo, atol=1e-5)
 
@@ -133,7 +135,7 @@ def test_fila_rota_se_descarta(clips, cache_path):
     assert len(cache) == 3
     # y aux_matrix_for sigue funcionando con las 3 buenas
     m = bac.aux_matrix_for(clips, cache_path, log=lambda *_: None)
-    assert m.shape == (3, N_AUX_FEATURES)
+    assert m.shape == (3, N_AUX_BASE)
 
 
 def test_incremental_no_recalcula_los_viejos(clips, cache_path, monkeypatch):
@@ -150,7 +152,7 @@ def test_incremental_no_recalcula_los_viejos(clips, cache_path, monkeypatch):
     # aux_matrix_for importa aux_features_np dentro, asi que ve el espia
     m = bac.aux_matrix_for(clips, cache_path, log=lambda *_: None)
     assert llamadas == [clips[2]], "recalculo clips que ya estaban en cache"
-    assert m.shape == (3, N_AUX_FEATURES)
+    assert m.shape == (3, N_AUX_BASE)
 
 
 def test_script_incremental_y_force(clips, cache_path, monkeypatch, tmp_path):
@@ -212,5 +214,95 @@ def test_firma_cambia_con_config(monkeypatch):
 
 def test_ilegible_devuelve_ceros_sin_nan(tmp_path):
     out = aux_features_np(str(tmp_path / "no_existe.wav"))
-    assert out.shape == (N_AUX_FEATURES,)
+    assert out.shape == (N_AUX_BASE,)
     assert np.all(out == 0.0)
+
+
+# --- Contexto temporal (vecinos) ---
+
+def _ts(h, m, s):
+    from datetime import datetime
+    return datetime(2026, 1, 1, h, m, s)
+
+
+def test_armar_contexto_rellena_con_el_actual():
+    a = np.array([1, 2, 3, 4], dtype=np.float32)
+    p1 = np.array([10, 20, 30, 40], dtype=np.float32)
+    p2 = np.array([100, 200, 300, 400], dtype=np.float32)
+    assert N_AUX_FEATURES == N_AUX_BASE * (1 + N_VECINOS) + 1
+
+    v0 = armar_contexto(a, [])
+    np.testing.assert_array_equal(v0, np.concatenate([a, a, a, [0]]))
+    v1 = armar_contexto(a, [p1])
+    np.testing.assert_array_equal(v1, np.concatenate([a, p1, a, [1]]))
+    v2 = armar_contexto(a, [p1, p2])
+    np.testing.assert_array_equal(v2, np.concatenate([a, p1, p2, [2]]))
+    # mas vecinos de los que caben: se usan los N_VECINOS mas recientes
+    v3 = armar_contexto(a, [p1, p2, a * 7])
+    np.testing.assert_array_equal(v3, v2)
+
+
+def test_contexto_para_rows_respeta_secuencias():
+    """5 clips: hid 38 contiguos (10:00:00, :30, 10:01:00), un hueco (10:05),
+    y uno del hid 44 en el mismo minuto. Los vecinos solo cruzan dentro de la
+    misma secuencia."""
+    rows = [
+        {"file": r"C:\a\38test_01_01_2026 10_00_00 - 10_00_30.wav", "session": "01_01_2026", "hydrophone": "38"},
+        {"file": r"C:\a\38test_01_01_2026 10_00_30 - 10_01_00.wav", "session": "01_01_2026", "hydrophone": "38"},
+        {"file": r"C:\a\38test_01_01_2026 10_01_00 - 10_01_30.wav", "session": "01_01_2026", "hydrophone": "38"},
+        {"file": r"C:\a\38test_01_01_2026 10_05_00 - 10_05_30.wav", "session": "01_01_2026", "hydrophone": "38"},
+        {"file": r"C:\a\44test_01_01_2026 10_00_30 - 10_01_00.wav", "session": "01_01_2026", "hydrophone": "44"},
+    ]
+    base = np.arange(5, dtype=np.float32)[:, None] * np.ones((5, N_AUX_BASE), dtype=np.float32)
+    ctx = bac.contexto_para_rows(rows, base)
+    assert ctx.shape == (5, N_AUX_FEATURES)
+    n_vec = ctx[:, -1]
+    np.testing.assert_array_equal(n_vec, [0, 1, 2, 0, 0])
+    # clip 2: prev1 = clip 1, prev2 = clip 0
+    np.testing.assert_array_equal(ctx[2, N_AUX_BASE:2 * N_AUX_BASE], base[1])
+    np.testing.assert_array_equal(ctx[2, 2 * N_AUX_BASE:3 * N_AUX_BASE], base[0])
+    # clip 3 (tras hueco) y clip 4 (otro hidrofono): rellenos con ellos mismos
+    np.testing.assert_array_equal(ctx[3, N_AUX_BASE:2 * N_AUX_BASE], base[3])
+    np.testing.assert_array_equal(ctx[4, N_AUX_BASE:2 * N_AUX_BASE], base[4])
+    # el orden de rows no importa: barajado da lo mismo por fila
+    perm = [4, 2, 0, 3, 1]
+    ctx2 = bac.contexto_para_rows([rows[i] for i in perm], base[perm])
+    np.testing.assert_array_equal(ctx2, ctx[perm])
+
+
+def test_historial_vecinos_equivale_al_batch():
+    """Inferencia clip a clip (HistorialVecinos) debe dar el mismo contexto
+    que el batch (contexto_para_rows) sobre la misma secuencia."""
+    from temporal_metrics import MAX_GAP_S
+    rows = [
+        {"file": r"C:\a\38test_01_01_2026 10_00_00 - 10_00_30.wav", "session": "01_01_2026", "hydrophone": "38"},
+        {"file": r"C:\a\38test_01_01_2026 10_00_30 - 10_01_00.wav", "session": "01_01_2026", "hydrophone": "38"},
+        {"file": r"C:\a\38test_01_01_2026 10_01_00 - 10_01_30.wav", "session": "01_01_2026", "hydrophone": "38"},
+        {"file": r"C:\a\38test_01_01_2026 10_05_00 - 10_05_30.wav", "session": "01_01_2026", "hydrophone": "38"},
+        {"file": r"C:\a\38test_01_01_2026 10_05_30 - 10_06_00.wav", "session": "01_01_2026", "hydrophone": "38"},
+    ]
+    base = np.random.default_rng(0).normal(size=(5, N_AUX_BASE)).astype(np.float32)
+    batch = bac.contexto_para_rows(rows, base)
+
+    from temporal_metrics import timestamp_from_path
+    hist = HistorialVecinos(MAX_GAP_S)
+    for i, r in enumerate(rows):
+        clave = (r["hydrophone"], r["session"])
+        ts = timestamp_from_path(r["file"])
+        v = armar_contexto(base[i], hist.previos(clave, ts))
+        hist.registrar(clave, ts, base[i])
+        np.testing.assert_array_equal(v, batch[i])
+
+
+def test_historial_ignora_otro_hidrofono_y_orden_invertido():
+    hist = HistorialVecinos(45)
+    a = np.ones(N_AUX_BASE, dtype=np.float32)
+    hist.registrar(("38", "s"), _ts(10, 0, 0), a)
+    assert hist.previos(("44", "s"), _ts(10, 0, 30)) == []
+    assert len(hist.previos(("38", "s"), _ts(10, 0, 30))) == 1
+    # un clip mas ANTIGUO que el ultimo registrado no tiene vecinos "anteriores"
+    assert hist.previos(("38", "s"), _ts(9, 59, 0)) == []
+    # sin hora en el nombre: sin vecinos y no se registra
+    assert hist.previos(("38", "s"), None) == []
+    hist.registrar(("38", "s"), None, a)
+    assert len(hist.previos(("38", "s"), _ts(10, 0, 30))) == 1

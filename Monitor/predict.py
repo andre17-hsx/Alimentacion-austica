@@ -12,8 +12,17 @@ coincidieran con lo que mide evaluate.py.
 
 El modelo tiene DOS entradas (verificado en el grafo del .keras):
     log_mel_spectrogram  (1291, 128, 1)
-    aux_features         (N_AUX_FEATURES,) -> kurtosis (log1p), ratio_db y
-                                              pct_active del indice de intensidad
+    aux_features         (N_AUX_FEATURES,) -> las 4 auxiliares del clip
+                         (aireador_db, kurtosis, click_rate_hz, ratio_db) +
+                         las de sus 2 clips ANTERIORES + n_vecinos. Ver
+                         Modelo/model/aux_features.py.
+
+Contexto temporal: el modelo ve las auxiliares de los clips anteriores del
+mismo hidrofono/sesion. El Clasificador las recuerda en memoria
+(HistorialVecinos) entre llamadas a predecir(); por eso hay UNA instancia por
+proceso y los clips deben llegarle en orden cronologico por hidrofono, que es
+como los produce el watcher. Un hueco > MAX_GAP_S en el nombre del archivo
+corta la secuencia (mismo criterio que en entrenamiento).
 
 El numero de features auxiliares lo define tf_features.N_AUX_FEATURES, no se
 fija aqui: si cambia, el checkpoint viejo deja de servir y el Clasificador
@@ -76,6 +85,10 @@ class Clasificador:
         self.model = tf.keras.models.load_model(self.model_path)
         self._verificar_compatibilidad()
 
+        from aux_features import HistorialVecinos
+        from temporal_metrics import MAX_GAP_S
+        self._historial = HistorialVecinos(MAX_GAP_S)
+
     def _verificar_compatibilidad(self):
         """Falla temprano y con mensaje claro si el modelo guardado espera un
         numero de features auxiliares distinto del que produce tf_features.
@@ -102,23 +115,37 @@ class Clasificador:
 
         Ambos valores son probabilidades crudas e INDEPENDIENTES: no suman 1.
         p_eating es p(hay alimentacion), p_aireador es p(el aireador esta ON)."""
-        from tf_features import extract_features  # ../Modelo/model/tf_features.py
+        from tf_features import spectrogram_only, armar_contexto  # ../Modelo/model/tf_features.py
+        from aux_features import aux_features_np
+        from audio_io import load_wav, session_key_from_path, hydrophone_id_from_path
+        from temporal_metrics import timestamp_from_path
 
+        # Las auxiliares se calculan en numpy (aux_features_np devuelve ceros
+        # si el wav es ilegible, sin lanzar), asi que la lectura se valida
+        # aparte para poder reportar ErrorDeAudio como antes.
         try:
-            spec, aux = extract_features(wav_path)
+            load_wav(wav_path)
+            base = aux_features_np(wav_path)
+            spec = spectrogram_only(wav_path)
         except Exception as e:
-            # extract_features lee el wav via audio_io.load_wav, que lanza
-            # RuntimeError con la ruta incluida si el archivo esta corrupto.
             raise ErrorDeAudio(str(e)) from e
+
+        clave = (hydrophone_id_from_path(wav_path), session_key_from_path(wav_path))
+        ts = timestamp_from_path(wav_path)
+        previos = self._historial.previos(clave, ts)
+        aux = armar_contexto(base, previos)
 
         lote = {
             "log_mel_spectrogram": self._tf.expand_dims(spec, axis=0),
-            "aux_features": self._tf.expand_dims(aux, axis=0),
+            "aux_features": self._tf.expand_dims(self._tf.constant(aux), axis=0),
         }
         preds = self.model.predict(lote, verbose=0)
+        # Registrar DESPUES de predecir: el clip actual no es vecino de si mismo.
+        self._historial.registrar(clave, ts, base)
         return {
             "p_aireador": float(preds["aireador"].reshape(-1)[0]),
             "p_eating": float(preds["eating"].reshape(-1)[0]),
+            "n_vecinos": len(previos),
         }
 
 

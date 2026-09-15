@@ -92,10 +92,13 @@ def build_model():
     a = tf.keras.layers.Dropout(0.3)(a)
     aireador_out = tf.keras.layers.Dense(1, activation="sigmoid", name="aireador")(a)
 
-    # Cabeza de eating: embedding del CNN + las 4 auxiliares. kurtosis,
-    # ratio_db y click_rate_hz son los contrastes que separan eating de repose
-    # (ver aux_features.py); aireador_db le dice en que regimen esta, que
-    # cambia como leer ratio_db (las anclas de intensidad son distintas ON/OFF).
+    # Cabeza de eating: embedding del CNN + TODAS las auxiliares: las 4 del
+    # clip, las 4 de cada uno de sus N_VECINOS clips anteriores y n_vecinos
+    # (ver aux_features.MODEL_AUX_NAMES). kurtosis, ratio_db y click_rate_hz
+    # son los contrastes que separan eating de repose; aireador_db le dice en
+    # que regimen esta, que cambia como leer ratio_db (las anclas de intensidad
+    # son distintas ON/OFF); los vecinos le dan contexto temporal para que un
+    # pico aislado no valga lo mismo que actividad sostenida.
     # click_rate_hz reemplazo a pct_active (validado con holdout real que
     # generaliza mucho mejor -- ver el comentario de INTENSITY_THRESHOLDS en
     # config.py); el analisis de la regresion arriba se hizo con pct_active,

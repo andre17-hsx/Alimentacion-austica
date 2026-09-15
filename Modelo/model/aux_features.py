@@ -45,14 +45,89 @@ from config import (
 from audio_io import load_wav
 from preprocess import bandpass_waveform, describe as describe_preprocess
 
-# Orden FIJO. Lo usan model.py, build_aux_cache.py (columnas del CSV) y
-# Monitor/predict.py. Las tres primeras son las que ve la cabeza de aireador
-# (model.py las toma como prefijo con un corte [:, :N_AUX_AIREADOR], que se
-# serializa sin problemas en el .keras; un gather con indices sueltos via
-# Lambda no siempre recarga). La cabeza de eating ve las cuatro.
+# Orden FIJO de las auxiliares BASE de un clip. Lo usan build_aux_cache.py
+# (columnas del CSV) y Monitor/predict.py. Las tres primeras son las que ve
+# la cabeza de aireador (model.py las toma como prefijo con un corte
+# [:, :N_AUX_AIREADOR], que se serializa sin problemas en el .keras; un gather
+# con indices sueltos via Lambda no siempre recarga).
 AUX_NAMES = ("aireador_db", "kurtosis", "click_rate_hz", "ratio_db")
-N_AUX_FEATURES = len(AUX_NAMES)
+N_AUX_BASE = len(AUX_NAMES)
 N_AUX_AIREADOR = 3
+
+# --- Contexto temporal: auxiliares de los clips vecinos ---
+# Lo que entra al modelo NO son solo las 4 del clip: se le concatenan las 4 de
+# cada uno de los N_VECINOS clips ANTERIORES (mismo hidrofono, misma sesion,
+# sin hueco > MAX_GAP_S) y un contador n_vecinos (0..N_VECINOS). La idea: un
+# clip alto tras dos altos vale mas que uno alto tras dos bajos, y que lo
+# aprenda el modelo con criterio en vez de suavizarlo a ciegas afuera.
+#
+# Vecino que falta (primer clip de la sesion, hueco) se rellena con los
+# valores del clip ACTUAL -- el modelo ve "sin cambio" -- y n_vecinos le dice
+# cuantos habia de verdad. Se eligio esto y no ceros porque con
+# BatchNormalization un cero es un valor "real" en medio de la escala.
+#
+# Solo la cabeza de eating ve el contexto; la de aireador sigue con las 3
+# primeras del clip actual (el aireador no necesita historia).
+#
+# La cache (aux_cache.csv) guarda SOLO las 4 base; el contexto se arma al
+# cargar (dataset.contexto_para_rows) o al vuelo (Monitor/predict.py con
+# HistorialVecinos). Cambiar N_VECINOS no invalida la cache.
+N_VECINOS = 2
+MODEL_AUX_NAMES = tuple(AUX_NAMES) + tuple(
+    f"{n}_prev{k}" for k in range(1, N_VECINOS + 1) for n in AUX_NAMES
+) + ("n_vecinos",)
+N_AUX_FEATURES = len(MODEL_AUX_NAMES)  # lo que espera la entrada aux_features del modelo
+
+
+def armar_contexto(actual, previos):
+    """Vector (N_AUX_FEATURES,) float32 para el modelo.
+
+    actual:  array (N_AUX_BASE,) del clip.
+    previos: lista de arrays (N_AUX_BASE,) de los clips anteriores, el MAS
+             RECIENTE primero; puede tener menos de N_VECINOS (o estar vacia)."""
+    actual = np.asarray(actual, dtype=np.float32).reshape(N_AUX_BASE)
+    previos = [np.asarray(p, dtype=np.float32).reshape(N_AUX_BASE) for p in previos[:N_VECINOS]]
+    n = len(previos)
+    while len(previos) < N_VECINOS:
+        previos.append(actual)
+    return np.concatenate([actual] + previos + [np.array([n], dtype=np.float32)])
+
+
+class HistorialVecinos:
+    """Memoria de los ultimos clips por secuencia (hidrofono, sesion), para
+    armar el contexto en inferencia clip a clip (Monitor/predict.py).
+
+    Uso:
+        previos = hist.previos(clave, ts)     # antes de predecir
+        hist.registrar(clave, ts, aux_base)   # despues
+    `ts` es el datetime de inicio del clip (del nombre del archivo). Un hueco
+    mayor a max_gap_s corta la secuencia: los clips anteriores dejan de ser
+    vecinos. Si ts es None no hay forma de saber si son contiguos: se devuelve
+    sin vecinos y no se registra."""
+
+    def __init__(self, max_gap_s):
+        self.max_gap_s = max_gap_s
+        self._ultimos = {}  # clave -> lista de (ts, aux), mas reciente al final
+
+    def previos(self, clave, ts):
+        if ts is None:
+            return []
+        lista = self._ultimos.get(clave, [])
+        out = []
+        t_ref = ts
+        for t_prev, aux in reversed(lista):
+            if (t_ref - t_prev).total_seconds() > self.max_gap_s or t_prev > t_ref:
+                break
+            out.append(aux)
+            t_ref = t_prev
+        return out[:N_VECINOS]
+
+    def registrar(self, clave, ts, aux_base):
+        if ts is None:
+            return
+        lista = self._ultimos.setdefault(clave, [])
+        lista.append((ts, np.asarray(aux_base, dtype=np.float32).reshape(N_AUX_BASE)))
+        del lista[:-N_VECINOS]
 
 
 def cache_firma():
@@ -89,7 +164,9 @@ def clip_kurtosis_np(audio):
 
 
 def aux_features_np(path_str):
-    """Ruta de wav -> array (N_AUX_FEATURES,) float32 en el orden de AUX_NAMES.
+    """Ruta de wav -> array (N_AUX_BASE,) float32 en el orden de AUX_NAMES.
+    Son las auxiliares del clip SOLO; el contexto de vecinos se arma aparte
+    con armar_contexto().
 
     Si el clip es ilegible o algun valor no es finito, se devuelve 0 en esa
     posicion en vez de NaN: un NaN aqui envenena el gradiente del batch."""
@@ -102,7 +179,7 @@ def aux_features_np(path_str):
         m = feeding_intensity(path_str)
         vals = [m["aireador_db"], kurt, m["click_rate_hz"], m["ratio_db"]]  # orden de AUX_NAMES
     except Exception:
-        vals = [0.0] * N_AUX_FEATURES
+        vals = [0.0] * N_AUX_BASE
     out = np.array(vals, dtype=np.float32)
     out[~np.isfinite(out)] = 0.0
     return out

@@ -77,7 +77,7 @@ def aux_matrix_for(files, cache_path=None, log=print):
     map de tf.data solo hace el espectrograma. Si faltan muchos, se avisa:
     conviene correr este script, que lo hace en paralelo y lo guarda."""
     import numpy as np
-    from aux_features import AUX_NAMES, N_AUX_FEATURES, aux_features_np, cache_firma
+    from aux_features import AUX_NAMES, N_AUX_BASE, aux_features_np, cache_firma
     cache_path = cache_path or AUX_CACHE_PATH
     firma = cache_firma()
     cache = {f: [float(r[n]) for n in AUX_NAMES]
@@ -92,8 +92,28 @@ def aux_matrix_for(files, cache_path=None, log=print):
             cache[f] = aux_features_np(f).tolist()
             if i % paso == 0 or i == len(faltan):
                 log(f"    [{i}/{len(faltan)}]")
-    m = np.array([cache[f] for f in files], dtype=np.float32).reshape(len(files), N_AUX_FEATURES)
+    m = np.array([cache[f] for f in files], dtype=np.float32).reshape(len(files), N_AUX_BASE)
     return m
+
+
+def contexto_para_rows(rows, base):
+    """(n, N_AUX_BASE) -> (n, N_AUX_FEATURES): a cada clip le concatena las
+    auxiliares de sus N_VECINOS clips anteriores dentro de su secuencia
+    (mismo hidrofono, misma sesion, sin hueco > MAX_GAP_S, segun
+    temporal_metrics.build_sequences) y el contador n_vecinos. Mismo criterio
+    que usa Monitor/predict.py en inferencia (HistorialVecinos)."""
+    import numpy as np
+    from aux_features import armar_contexto, N_AUX_FEATURES, N_VECINOS
+    from temporal_metrics import build_sequences
+    base = np.asarray(base, dtype=np.float32)
+    previos_de = {}
+    secuencias, _ = build_sequences(rows)
+    for seq in secuencias:
+        for k, i in enumerate(seq):
+            previos_de[i] = [base[j] for j in reversed(seq[max(0, k - N_VECINOS):k])]
+    out = np.stack([armar_contexto(base[i], previos_de.get(i, [])) for i in range(len(rows))])
+    assert out.shape == (len(rows), N_AUX_FEATURES)
+    return out
 
 
 def escribir_cache(path, filas, nombres):

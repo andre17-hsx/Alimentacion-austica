@@ -18,7 +18,7 @@ import tensorflow as tf
 from config import BATCH_SIZE, RANDOM_SEED
 from tf_features import extract_features_cached
 from audio_io import try_load_wav
-from build_aux_cache import aux_matrix_for  # splits/aux_cache.csv, ver build_aux_cache.py
+from build_aux_cache import aux_matrix_for, contexto_para_rows  # splits/aux_cache.csv
 
 # label -> (aireador_on, eating_on)
 LABEL_TO_BINARY = {
@@ -83,7 +83,9 @@ def build_dataset(csv_path, shuffle=False, batch_size=BATCH_SIZE, weighted=False
     files = [r["file"] for r in rows]
     aireador_labels = np.array([LABEL_TO_BINARY[r["label"]][0] for r in rows], dtype=np.float32)
     eating_labels = np.array([LABEL_TO_BINARY[r["label"]][1] for r in rows], dtype=np.float32)
-    aux_matrix = aux_matrix_for(files)
+    # 4 auxiliares base por clip (cache) + las de sus 2 clips anteriores +
+    # contador de vecinos = lo que espera la entrada aux_features del modelo.
+    aux_matrix = contexto_para_rows(rows, aux_matrix_for(files))
 
     if weighted:
         sample_weights = np.array(compute_sample_weights(rows), dtype=np.float32)

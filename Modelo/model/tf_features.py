@@ -93,7 +93,9 @@ def log_mel_spectrogram(audio):
 # Las auxiliares viven en aux_features.py (numpy puro, sin TF) para que la
 # cache se pueda calcular en paralelo. Se reexportan aqui porque model.py,
 # sanity_check.py y Monitor/predict.py las importan de este modulo.
-from aux_features import AUX_NAMES, N_AUX_FEATURES, aux_features_np  # noqa: E402,F401
+from aux_features import (  # noqa: E402,F401
+    AUX_NAMES, N_AUX_BASE, N_AUX_FEATURES, MODEL_AUX_NAMES, aux_features_np, armar_contexto,
+)
 
 
 def spectrogram_only(path):
@@ -104,11 +106,16 @@ def spectrogram_only(path):
     return tf.expand_dims(log_mel, axis=-1)  # canal para Conv2D
 
 
-def extract_features(path):
-    """Punto de entrada para inferencia (Monitor/predict.py) y para clips que
-    no esten en la cache: ruta de wav -> (espectrograma, aux). Espectrograma:
-    tensor (frames, N_MELS, 1). Aux: tensor (N_AUX_FEATURES,) en el orden de
-    AUX_NAMES.
+def extract_features(path, previos=()):
+    """Punto de entrada para inferencia (Monitor/predict.py, sanity_check):
+    ruta de wav -> (espectrograma, aux). Espectrograma: tensor
+    (frames, N_MELS, 1). Aux: tensor (N_AUX_FEATURES,) en el orden de
+    MODEL_AUX_NAMES = las 4 base del clip + las de sus vecinos anteriores +
+    n_vecinos (ver aux_features.armar_contexto).
+
+    previos: lista de arrays (N_AUX_BASE,) de los clips anteriores, el mas
+    reciente primero. Vacia = sin contexto (se rellena con el propio clip).
+    En produccion la mantiene Monitor/predict.py con HistorialVecinos.
 
     Las auxiliares tienen escalas muy distintas (log1p-kurtosis ~0-8, ratio_db
     ~-15 a +12, click_rate_hz ~0-18, aireador_db ~-100 a -75). No se
@@ -119,9 +126,11 @@ def extract_features(path):
     splits/aux_cache.csv (build_aux_cache.py) y solo calcula el espectrograma,
     asi cada wav se abre una vez por muestra en vez de dos."""
     log_mel = spectrogram_only(path)
+    previos = [np.asarray(p, dtype=np.float32) for p in previos]
 
     def _aux(path_tensor):
-        return aux_features_np(path_tensor.numpy().decode("utf-8"))
+        base = aux_features_np(path_tensor.numpy().decode("utf-8"))
+        return armar_contexto(base, previos)
 
     aux = tf.py_function(_aux, [path], Tout=tf.float32)
     aux.set_shape([N_AUX_FEATURES])
