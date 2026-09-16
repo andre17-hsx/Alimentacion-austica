@@ -113,7 +113,11 @@ def log_mel(ruta):
     """Ruta de un wav -> matriz (frames, N_MELS) float32, la entrada de la red.
 
     Reproduce tf_features.log_mel_spectrogram: STFT con ventana Hann periodica
-    y sin relleno, magnitud, proyeccion mel y ln(mel + 1e-6)."""
+    y sin relleno, magnitud, proyeccion mel, ln(mel + 1e-6) y resta de la
+    media del clip (desde sept-2026: quita el nivel absoluto para que la CNN
+    no memorice la ganancia de cada sesion). Consecuencia para la vista: dos
+    clips comparados con vmin/vmax fijos ya no se diferencian por volumen
+    total, solo por forma y contraste -- que es lo que el modelo ve."""
     _preparar()
     audio = forma_de_onda(ruta)
 
@@ -125,7 +129,8 @@ def log_mel(ruta):
 
     magnitud = np.abs(np.fft.rfft(tramas, n=STFT_FRAME_LENGTH, axis=1)).astype(np.float32)
     mel = magnitud @ _MATRIZ_MEL
-    return np.log(mel + 1e-6).astype(np.float32)
+    log_mel = np.log(mel + 1e-6).astype(np.float32)
+    return (log_mel - log_mel.mean()).astype(np.float32)
 
 
 # --- imagen ---

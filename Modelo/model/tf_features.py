@@ -87,6 +87,23 @@ def log_mel_spectrogram(audio):
     mel.set_shape([frames_count(), N_MELS])
 
     log_mel = tf.math.log(mel + 1e-6)
+
+    # Se resta la media del clip (un escalar) para quitar el NIVEL absoluto:
+    # ganancia del hidrofono y volumen del fondo de ese dia. Sin esto el
+    # log-mel lleva la firma de la sesion en las 128 bandas, y la CNN la usa
+    # como atajo: memoriza "este nivel = esta etiqueta" en train (97-98%) y en
+    # sesiones nuevas rebota epoca a epoca (val aireador .74-.94, eating con
+    # recall 1.0 y precision .5-.6 -- corrida 2026-09-17 tras quitar
+    # aireador_db de las cabezas). Es la misma huella que tenia aireador_db
+    # absoluta, medida por diagnose_aux_session_fingerprint.py, pero en la
+    # entrada de la CNN. Los BatchNormalization de las convoluciones no lo
+    # arreglan: normalizan sobre el batch, no por clip.
+    #
+    # Solo la media, no la desviacion: la forma espectral (lo que separa
+    # aireador ON/OFF) y el rango dinamico (clicks sobre el piso, lo que
+    # separa eating) se conservan. Equivale a lo que click_rate_hz ya hace
+    # con el piso del propio clip. Un clip de silencio digital queda en cero.
+    log_mel = log_mel - tf.reduce_mean(log_mel)
     return log_mel  # (frames, N_MELS)
 
 

@@ -105,14 +105,30 @@ class TestLogMel:
         escribir_wav(largo, tono(1000, segundos=40))
         assert em.log_mel(str(corto)).shape == em.log_mel(str(largo)).shape
 
-    def test_silencio_da_el_suelo_del_logaritmo(self, tmp_path):
-        """ln(0 + 1e-6) = -13.8: el valor que el modelo ve en el silencio
-        digital. Es el minimo posible de la matriz y fija el extremo oscuro
-        de la escala automatica."""
+    def test_silencio_da_cero(self, tmp_path):
+        """Silencio digital: ln(0 + 1e-6) = -13.8 en todas las celdas, y al
+        restar la media del clip queda todo en cero. Es lo que el modelo ve."""
         wav = tmp_path / "s.wav"
         escribir_wav(wav, np.zeros(N_SAMPLES))
         salida = em.log_mel(str(wav))
-        assert np.allclose(salida, np.log(1e-6), atol=1e-4)
+        assert np.allclose(salida, 0.0, atol=1e-4)
+
+    def test_la_ganancia_no_cambia_la_entrada(self, tmp_path):
+        """El mismo audio con 10x de ganancia (otro hidrofono, otro dia) da
+        la MISMA matriz: la media del clip absorbe el nivel. Sin esto la CNN
+        memorizaba la ganancia de cada sesion como atajo."""
+        # Ruido de fondo + tono, como un clip real: con un tono puro las
+        # bandas vacias quedan en ruido de cuantizacion del int16, que no
+        # escala con la ganancia, y la comparacion no mide lo que importa.
+        a, b = tmp_path / "a.wav", tmp_path / "b.wav"
+        rng = np.random.default_rng(0)
+        senal = 0.01 * rng.normal(size=N_SAMPLES) + tono(2000, amplitud=0.02)
+        escribir_wav(a, senal)
+        escribir_wav(b, senal * 10)
+        dif = np.abs(em.log_mel(str(a)) - em.log_mel(str(b)))
+        # Unas pocas celdas al limite de la cuantizacion se apartan mas; el
+        # 99% de la matriz tiene que ser identica.
+        assert np.percentile(dif, 99) < 0.05
 
     def test_wav_corrupto_lanza_runtimeerror(self, tmp_path):
         """Es lo que /api/espectrograma convierte en 422."""
