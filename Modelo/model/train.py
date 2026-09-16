@@ -71,10 +71,23 @@ def main():
 
     os.makedirs(MODEL_OUT_DIR, exist_ok=True)
 
-    # Se declara una sola vez y se comparte con EpochProgress, para que la
+    # Se declaran una sola vez y se comparten con EpochProgress, para que la
     # paciencia que se REPORTA no pueda quedar desfasada de la que realmente
     # corta el entrenamiento.
-    patience = 5
+    #
+    # Hasta sept-2026 eran patience=5 para EarlyStopping Y para
+    # ReduceLROnPlateau, sin min_delta. Con la misma paciencia los dos
+    # disparaban en la misma epoca: la corrida se cortaba justo cuando el LR
+    # iba a bajar, asi que el LR nunca bajo en ninguna corrida. Y como
+    # val_loss es ruidoso (0.268 -> 0.657 -> 0.283 en una corrida real), 5
+    # epocas de margen se consumian en una mala racha. Ahora: el LR baja tras
+    # 3 epocas sin mejora (hay 2-3 reducciones antes de parar), la parada
+    # espera 10, y min_delta exige que una "mejora" sea de al menos 0.005 --
+    # sin eso, con 10 de paciencia, una bajada de 0.001 por ruido resetea el
+    # contador y la corrida se estira 10 epocas persiguiendo nada.
+    patience = 10
+    patience_lr = 3
+    min_delta = 0.005
 
     class EpochProgress(tf.keras.callbacks.Callback):
         """Una linea compacta por epoca (ademas de la barra de Keras), pensada
@@ -96,10 +109,11 @@ def main():
           con sample_weights y validacion no, asi que ponerlas lado a lado
           exagera la brecha y se lee como overfitting que no es tal.
         """
-        def __init__(self, monitor, patience):
+        def __init__(self, monitor, patience, min_delta):
             super().__init__()
             self.monitor = monitor
             self.patience = patience
+            self.min_delta = min_delta
             self.best = None
             self.best_epoch = None
             self.sin_mejora = 0
@@ -119,11 +133,13 @@ def main():
             dur = time.perf_counter() - self._t0 if self._t0 else 0.0
             t = f"{dur:.0f}s" if dur < 100 else f"{int(dur // 60)}m{int(dur % 60):02d}s"
 
-            # Mismo criterio de mejora que EarlyStopping/ModelCheckpoint (menor
-            # es mejor: el monitor es siempre una loss).
+            # Mismo criterio de mejora que EarlyStopping (menor es mejor y por
+            # al menos min_delta: el monitor es siempre una loss). OJO:
+            # ModelCheckpoint no usa min_delta, asi que best_model.keras puede
+            # actualizarse en una epoca que aqui cuenta como "sin mejora".
             actual = logs.get(self.monitor)
             if actual is not None:
-                if self.best is None or actual < self.best:
+                if self.best is None or actual < self.best - self.min_delta:
                     self.best, self.best_epoch, self.sin_mejora = actual, epoch + 1, 0
                 else:
                     self.sin_mejora += 1
@@ -166,14 +182,19 @@ def main():
         # 0.7, 0.9, 2.1, 2.9...), asi que "mejor epoca" puede ser una temprana
         # a medio entrenar (paso: epoca 4 de 14, con 95% en train). Ahora salen
         # dos modelos por corrida y evaluate.py se corre sobre ambos.
-        tf.keras.callbacks.EarlyStopping(monitor=monitor, patience=patience, restore_best_weights=False),
-        tf.keras.callbacks.ReduceLROnPlateau(monitor=monitor, factor=0.5, patience=5),
+        tf.keras.callbacks.EarlyStopping(monitor=monitor, patience=patience, min_delta=min_delta,
+                                         restore_best_weights=False),
+        tf.keras.callbacks.ReduceLROnPlateau(monitor=monitor, factor=0.5, patience=patience_lr,
+                                             min_delta=min_delta),
         tf.keras.callbacks.CSVLogger(os.path.join(MODEL_OUT_DIR, "training_log.csv")),
-        EpochProgress(monitor, patience),
+        EpochProgress(monitor, patience, min_delta),
     ]
 
     print(f"\nIniciando entrenamiento: {EPOCHS} epocas maximo (early stopping puede parar antes)\n")
-    model.fit(train_ds, validation_data=val_ds, epochs=EPOCHS, callbacks=callbacks, verbose=1)
+    # verbose=2: una linea por epoca en vez de la barra por paso, que en un log
+    # o una consola de Windows se vuelve miles de caracteres ilegibles.
+    # EpochProgress ya imprime el resumen util.
+    model.fit(train_ds, validation_data=val_ds, epochs=EPOCHS, callbacks=callbacks, verbose=2)
 
     final_path = os.path.join(MODEL_OUT_DIR, "final_model.keras")
     model.save(final_path)

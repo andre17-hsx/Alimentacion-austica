@@ -74,19 +74,26 @@ def build_model():
     # de ahi las columnas que le tocan.
     aux = tf.keras.layers.BatchNormalization(name="aux_norm")(aux_input)
 
-    # Cabeza de aireador: embedding del CNN + aireador_db, kurtosis y
-    # click_rate_hz. Hasta sept-2026 iba SOLO con el CNN (daba 99.5%) y no se
-    # le pasaban aux porque ratio_db, metida por una Dense compartida, la habia
-    # empeorado (ver arriba). Se le dan aux propias tras un reentrenamiento en
-    # que aprendio "fondo tranquilo = ON" al entrar sesiones con aireador
-    # debil: la CNN por textura no lo separa, la energia en 700-4000 Hz si
-    # (~10-15 dB, aireador_detector.py). kurtosis y click_rate_hz van para que
-    # pueda descontar "energia alta pero con clicks = masticacion, no
-    # aireador" (la tabla por sesion mostro que los clicks contaminan la
-    # banda). ratio_db NO: es la que la empeoro, y es pregunta de eating.
-    # Son las N_AUX_AIREADOR primeras de AUX_NAMES (orden fijo ahi).
+    # Cabeza de aireador: embedding del CNN + kurtosis y click_rate_hz. Hasta
+    # sept-2026 iba SOLO con el CNN (daba 99.5%) y no se le pasaban aux porque
+    # ratio_db, metida por una Dense compartida, la habia empeorado (ver
+    # arriba). Se le dan aux propias tras un reentrenamiento en que aprendio
+    # "fondo tranquilo = ON" al entrar sesiones con aireador debil. kurtosis y
+    # click_rate_hz van para que pueda descontar "energia alta pero con clicks
+    # = masticacion, no aireador" (la tabla por sesion mostro que los clicks
+    # contaminan la banda). ratio_db NO: es la que la empeoro, y es pregunta
+    # de eating.
+    #
+    # aireador_db (columna 0) se calcula y se cachea pero NO entra a ninguna
+    # cabeza, por eso el corte empieza en 1. Se probo dos veces en sept-2026:
+    # absoluta, la cabeza de eating la uso como huella de sesion (colapso en
+    # val); relativa a la potencia total, la cabeza de aireador colapso en val
+    # (P .53 R 1.00 en la epoca 2): el aireador se distingue por NIVEL en
+    # 700-4000 Hz, y dividir por la potencia total borra el nivel. Se deja en
+    # la cache para diagnosticos y para poder volver a probarla (absoluta, solo
+    # aqui) cambiando este slice, sin recalcular la cache.
     assert AUX_NAMES[:N_AUX_AIREADOR] == ("aireador_db", "kurtosis", "click_rate_hz")
-    aux_a = aux[:, :N_AUX_AIREADOR]
+    aux_a = aux[:, 1:N_AUX_AIREADOR]
     a = tf.keras.layers.Concatenate()([x, aux_a])
     a = tf.keras.layers.Dense(32, activation="relu", name="aireador_dense")(a)
     a = tf.keras.layers.Dropout(0.3)(a)
