@@ -139,7 +139,7 @@ def main():
 
         def on_train_batch_end(self, batch, logs=None):
             paso = batch + 1
-            if paso % self._cada or paso == self._pasos:
+            if paso % self._cada and paso != self._pasos:
                 return
             dur = time.perf_counter() - self._t0
             restante = dur / paso * (self._pasos - paso) if self._pasos else 0.0
@@ -194,9 +194,13 @@ def main():
             print(" | ".join(partes))
 
     callbacks = [
+        # mode="min" explicito en TODOS los callbacks: Keras solo infiere la
+        # direccion para nombres que conoce ("val_loss", "*acc*"); con
+        # val_eating_loss lanza ValueError al final de la epoca 1, es decir,
+        # despues de 16 min de entrenamiento.
         tf.keras.callbacks.ModelCheckpoint(
             os.path.join(MODEL_OUT_DIR, "best_model.keras"),
-            monitor=monitor, save_best_only=True,
+            monitor=monitor, mode="min", save_best_only=True,
         ),
     ]
     if val_ds is not None:
@@ -205,7 +209,7 @@ def main():
         # aqui queda su mejor version para compararla con evaluate.py.
         callbacks.append(tf.keras.callbacks.ModelCheckpoint(
             os.path.join(MODEL_OUT_DIR, "best_aireador.keras"),
-            monitor="val_aireador_loss", save_best_only=True,
+            monitor="val_aireador_loss", mode="min", save_best_only=True,
         ))
     callbacks += [
         # restore_best_weights=False a proposito: con True, fit() recargaba los
@@ -215,9 +219,9 @@ def main():
         # 0.7, 0.9, 2.1, 2.9...), asi que "mejor epoca" puede ser una temprana
         # a medio entrenar (paso: epoca 4 de 14, con 95% en train). Ahora salen
         # dos modelos por corrida y evaluate.py se corre sobre ambos.
-        tf.keras.callbacks.EarlyStopping(monitor=monitor, patience=patience, min_delta=min_delta,
+        tf.keras.callbacks.EarlyStopping(monitor=monitor, mode="min", patience=patience, min_delta=min_delta,
                                          restore_best_weights=False),
-        tf.keras.callbacks.ReduceLROnPlateau(monitor=monitor, factor=0.5, patience=patience_lr,
+        tf.keras.callbacks.ReduceLROnPlateau(monitor=monitor, mode="min", factor=0.5, patience=patience_lr,
                                              min_delta=min_delta),
         tf.keras.callbacks.CSVLogger(os.path.join(MODEL_OUT_DIR, "training_log.csv")),
         EpochProgress(monitor, patience, min_delta),
