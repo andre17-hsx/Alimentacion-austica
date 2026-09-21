@@ -267,7 +267,28 @@ PREPROCESS_BANDPASS_ORDER = 4  # zero-phase (sosfiltfilt) => orden efectivo 8
 # Si el smoke test muestra RAM sobrando, puedes subirlo.
 BATCH_SIZE = 8
 EPOCHS = 60
-LEARNING_RATE = 1e-3
+# Corrida 6 (sept-2026): bajado de 1e-3 a 3e-4. Con 1e-3 el mejor checkpoint
+# de la corrida 5 fue la EPOCA 1 (val_eating_loss 0.23) y de ahi solo empeoro:
+# el modelo llega a lo bueno en una pasada y se pasa de largo antes de que
+# ReduceLR (paciencia 3) alcance a actuar. Con un tercio del paso deberia
+# quedarse varias epocas en esa zona.
+LEARNING_RATE = 3e-4
+
+# Peso de cada cabeza en la loss total que optimiza el backbone compartido.
+# La cabeza de aireador es la inestable (corrida 5: en val colapsa a "todo ON",
+# precision .58 con recall .98, mientras eating se mantiene). Con 0.5 se le
+# baja la presion sobre el backbone sin dejar de entrenarla. La cabeza de
+# eating es la que decide si se alimenta, se queda en 1.0.
+LOSS_WEIGHTS = {"aireador": 0.5, "eating": 1.0}
+
+# Que metrica de validacion decide el checkpoint, el early stopping y el
+# ReduceLR. Hasta la corrida 5 era "val_loss" = val_aireador_loss +
+# val_eating_loss, y la de aireador dominaba: en la corrida 5 la epoca 5 tuvo
+# MEJOR val_eating_loss (0.227) que la epoca 1 (0.231) pero se descarto porque
+# aireador iba en 0.55. La cabeza que causo la sobrealimentacion no era la que
+# elegia el modelo. Ahora manda eating; el mejor checkpoint de aireador se
+# guarda aparte (best_aireador.keras) para no perder ese lado.
+MONITOR_METRIC = "val_eating_loss"
 
 MODEL_OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "trained_model")
 SPLITS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "splits")

@@ -101,12 +101,15 @@ def main():
     import argparse
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="best",
-                     help="best = mejor epoca segun val_loss; final = ultima epoca (default best); "
+                     help="best = mejor epoca segun MONITOR_METRIC (val_eating_loss); final = ultima epoca; "
+                          "best_aireador = mejor epoca segun val_aireador_loss (default best); "
                           "o la ruta a un .keras cualquiera (ej. un modelo anterior guardado aparte)")
     args = ap.parse_args()
 
     if args.model in ("best", "final"):
         model_path = os.path.join(MODEL_OUT_DIR, f"{args.model}_model.keras")
+    elif args.model == "best_aireador":
+        model_path = os.path.join(MODEL_OUT_DIR, "best_aireador.keras")
     else:
         model_path = args.model
     if not os.path.exists(model_path):

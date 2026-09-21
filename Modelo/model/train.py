@@ -11,7 +11,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 
 import tensorflow as tf
 
-from config import MODEL_OUT_DIR, SPLITS_DIR, EPOCHS, LEARNING_RATE, TF_MAX_CPU_THREADS, RANDOM_SEED
+from config import (MODEL_OUT_DIR, SPLITS_DIR, EPOCHS, LEARNING_RATE, LOSS_WEIGHTS, MONITOR_METRIC,
+                    TF_MAX_CPU_THREADS, RANDOM_SEED)
 
 # Semilla fija para que dos corridas con el mismo codigo y los mismos datos den
 # resultados comparables. Sin esto, la inicializacion de pesos y el Dropout
@@ -56,12 +57,14 @@ def main():
         print("[aviso] no hay val.csv; se entrena sin validacion (no recomendado, "
               "pero puede pasar si tu dataset real es todavia chico)")
 
-    monitor = "val_loss" if val_ds is not None else "loss"
+    # Sin val.csv no existe ninguna metrica val_*, se cae a la loss de train.
+    monitor = MONITOR_METRIC if val_ds is not None else "loss"
 
     model = build_model()
     model.compile(
         optimizer=tf.keras.optimizers.Adam(learning_rate=LEARNING_RATE),
         loss={"aireador": "binary_crossentropy", "eating": "binary_crossentropy"},
+        loss_weights=LOSS_WEIGHTS,
         metrics={
             "aireador": ["accuracy", tf.keras.metrics.Precision(name="precision"), tf.keras.metrics.Recall(name="recall")],
             "eating": ["accuracy", tf.keras.metrics.Precision(name="precision"), tf.keras.metrics.Recall(name="recall")],
@@ -127,6 +130,23 @@ def main():
 
         def on_epoch_begin(self, epoch, logs=None):
             self._t0 = time.perf_counter()
+            self._epoch = epoch + 1
+            self._pasos = self.params.get("steps") or 0
+            # ~10 avisos por epoca. Con verbose=2 Keras no imprime nada hasta
+            # que la epoca termina (~16 min), y no se distingue "va lento" de
+            # "se colgo" (ver el watcher congelado por QuickEdit en Windows).
+            self._cada = max(1, self._pasos // 10)
+
+        def on_train_batch_end(self, batch, logs=None):
+            paso = batch + 1
+            if paso % self._cada or paso == self._pasos:
+                return
+            dur = time.perf_counter() - self._t0
+            restante = dur / paso * (self._pasos - paso) if self._pasos else 0.0
+            loss = (logs or {}).get("loss")
+            print(f"    ep{self._epoch} [{paso}/{self._pasos}] {100 * paso / self._pasos:.0f}%"
+                  f" | {int(dur // 60)}m{int(dur % 60):02d}s, faltan ~{int(restante // 60)}m"
+                  f"{f' | loss {loss:.3f}' if loss is not None else ''}", flush=True)
 
         def on_epoch_end(self, epoch, logs=None):
             logs = logs or {}
@@ -153,7 +173,10 @@ def main():
             # Prefijo de las metricas por cabeza: validacion si la hay.
             pref = "val_" if "val_loss" in logs else ""
             if pref:
-                partes.append(f"loss {logs['loss']:.3f}->val {logs['val_loss']:.3f}")
+                # Las dos losses de val por separado: la suma (val_loss) ya no
+                # decide nada y mezclaba la cabeza inestable con la critica.
+                partes.append(f"loss {logs['loss']:.3f}->val aire {logs.get('val_aireador_loss', float('nan')):.3f}"
+                              f" eat {logs.get('val_eating_loss', float('nan')):.3f}")
             else:
                 partes.append(f"loss {logs.get('loss', float('nan')):.3f}")
 
@@ -175,6 +198,16 @@ def main():
             os.path.join(MODEL_OUT_DIR, "best_model.keras"),
             monitor=monitor, save_best_only=True,
         ),
+    ]
+    if val_ds is not None:
+        # Segundo checkpoint por la cabeza de aireador. best_model.keras se elige
+        # por eating (MONITOR_METRIC); si en esa epoca aireador ya se degrado,
+        # aqui queda su mejor version para compararla con evaluate.py.
+        callbacks.append(tf.keras.callbacks.ModelCheckpoint(
+            os.path.join(MODEL_OUT_DIR, "best_aireador.keras"),
+            monitor="val_aireador_loss", save_best_only=True,
+        ))
+    callbacks += [
         # restore_best_weights=False a proposito: con True, fit() recargaba los
         # pesos de la mejor epoca antes de terminar y final_model.keras quedaba
         # IGUAL a best_model.keras -- el modelo de la ultima epoca no existia en
@@ -200,7 +233,10 @@ def main():
     model.save(final_path)
     print(f"\nModelo de la ULTIMA epoca guardado en {final_path}")
     print(f"Mejor checkpoint (segun {monitor}) en {os.path.join(MODEL_OUT_DIR, 'best_model.keras')}")
-    print("Son dos modelos distintos: evalua ambos con evaluate.py --model final|best")
+    if val_ds is not None:
+        print(f"Mejor checkpoint de aireador (segun val_aireador_loss) en "
+              f"{os.path.join(MODEL_OUT_DIR, 'best_aireador.keras')}")
+    print("Son modelos distintos: evalua con evaluate.py --model final|best|best_aireador")
 
 
 if __name__ == "__main__":
