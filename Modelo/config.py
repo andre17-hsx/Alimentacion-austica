@@ -268,10 +268,12 @@ PREPROCESS_BANDPASS_ORDER = 4  # zero-phase (sosfiltfilt) => orden efectivo 8
 BATCH_SIZE = 8
 EPOCHS = 60
 # Corrida 6 (sept-2026): bajado de 1e-3 a 3e-4. Con 1e-3 el mejor checkpoint
-# de la corrida 5 fue la EPOCA 1 (val_eating_loss 0.23) y de ahi solo empeoro:
-# el modelo llega a lo bueno en una pasada y se pasa de largo antes de que
-# ReduceLR (paciencia 3) alcance a actuar. Con un tercio del paso deberia
-# quedarse varias epocas en esa zona.
+# de la corrida 5 fue la EPOCA 1 y de ahi solo empeoro; la idea era que con un
+# tercio del paso se quedara varias epocas en esa zona. NO paso: con 3e-4 el
+# optimo siguio siendo la epoca 1. No era el tamano del paso -- el modelo
+# aprende lo generalizable en la primera pasada y desde la segunda memoriza
+# sesion. Se deja en 3e-4 (no hace dano y da epocas mas estables), pero el
+# limite real es la variedad de sesiones en train, no el LR.
 LEARNING_RATE = 3e-4
 
 # Peso de cada cabeza en la loss total que optimiza el backbone compartido.
@@ -282,13 +284,24 @@ LEARNING_RATE = 3e-4
 LOSS_WEIGHTS = {"aireador": 0.5, "eating": 1.0}
 
 # Que metrica de validacion decide el checkpoint, el early stopping y el
-# ReduceLR. Hasta la corrida 5 era "val_loss" = val_aireador_loss +
-# val_eating_loss, y la de aireador dominaba: en la corrida 5 la epoca 5 tuvo
-# MEJOR val_eating_loss (0.227) que la epoca 1 (0.231) pero se descarto porque
-# aireador iba en 0.55. La cabeza que causo la sobrealimentacion no era la que
-# elegia el modelo. Ahora manda eating; el mejor checkpoint de aireador se
-# guarda aparte (best_aireador.keras) para no perder ese lado.
-MONITOR_METRIC = "val_eating_loss"
+# ReduceLR.
+#
+# La corrida 6 lo puso en "val_eating_loss" con este razonamiento: val_loss es
+# val_aireador_loss + val_eating_loss, y la cabeza de aireador (la inestable)
+# dominaba la suma, asi que descartaba epocas buenas para eating. MEDIDO, salio
+# peor: val FP critico 6.0% (mejor que el 6.6% de la corrida 5) pero test 19.5%
+# contra 5.3%, y el reposo de test paso de 2.8% a 19.9%. Optimizar una sola
+# cabeza contra val (1890 clips, 9 sesiones) sobreajusta a val: el modelo quedo
+# mas agresivo (recall de eating en val .976 vs .909) y eso en val no se paga
+# porque esta bien etiquetado, pero en test dispara en reposo.
+#
+# Incluir aireador hacia de freno sin que fuera su proposito: exige que las dos
+# cabezas esten razonables a la vez, y eso elige modelos mas conservadores.
+# Se vuelve a val_loss hasta tener una metrica que castigue el falso positivo
+# critico directamente (precision de eating, no una loss).
+# best_aireador.keras se sigue guardando aparte: no estorba y sirve para
+# comparar la cabeza de aireador.
+MONITOR_METRIC = "val_loss"
 
 MODEL_OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "trained_model")
 SPLITS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "splits")
