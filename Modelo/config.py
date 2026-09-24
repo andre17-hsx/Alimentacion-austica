@@ -267,21 +267,20 @@ PREPROCESS_BANDPASS_ORDER = 4  # zero-phase (sosfiltfilt) => orden efectivo 8
 # Si el smoke test muestra RAM sobrando, puedes subirlo.
 BATCH_SIZE = 8
 EPOCHS = 60
-# Corrida 6 (sept-2026): bajado de 1e-3 a 3e-4. Con 1e-3 el mejor checkpoint
-# de la corrida 5 fue la EPOCA 1 y de ahi solo empeoro; la idea era que con un
-# tercio del paso se quedara varias epocas en esa zona. NO paso: con 3e-4 el
-# optimo siguio siendo la epoca 1. No era el tamano del paso -- el modelo
-# aprende lo generalizable en la primera pasada y desde la segunda memoriza
-# sesion. Se deja en 3e-4 (no hace dano y da epocas mas estables), pero el
-# limite real es la variedad de sesiones en train, no el LR.
-LEARNING_RATE = 3e-4
+# LEARNING_RATE y LOSS_WEIGHTS estan en los valores de la corrida 5 a proposito.
+# La corrida 6 probo LR 3e-4 y aireador 0.5 JUNTO con cambiar el monitor a
+# val_eating_loss, y salio peor en test (5.3% -> 19.5%), asi que no se sabe que
+# hizo cada cambio por separado. Lo unico demostrado: con 3e-4 el optimo siguio
+# siendo la epoca 1, igual que con 1e-3 (el modelo aprende lo generalizable en
+# la primera pasada y desde la segunda memoriza sesion).
+# La corrida 7 cambia SOLO los datos (7 dias nuevos, sept-2026) para poder
+# atribuirle el resultado. Probar 3e-4 / aireador 0.5 por separado despues,
+# si hace falta.
+LEARNING_RATE = 1e-3
 
 # Peso de cada cabeza en la loss total que optimiza el backbone compartido.
-# La cabeza de aireador es la inestable (corrida 5: en val colapsa a "todo ON",
-# precision .58 con recall .98, mientras eating se mantiene). Con 0.5 se le
-# baja la presion sobre el backbone sin dejar de entrenarla. La cabeza de
-# eating es la que decide si se alimenta, se queda en 1.0.
-LOSS_WEIGHTS = {"aireador": 0.5, "eating": 1.0}
+# 1.0 y 1.0 = el comportamiento de siempre (equivale a no pasar loss_weights).
+LOSS_WEIGHTS = {"aireador": 1.0, "eating": 1.0}
 
 # Que metrica de validacion decide el checkpoint, el early stopping y el
 # ReduceLR.
