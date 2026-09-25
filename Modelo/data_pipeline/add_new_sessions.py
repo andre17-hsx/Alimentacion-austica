@@ -17,12 +17,21 @@ Reglas:
     eating_aireation con <3 sesiones) -> al split donde tiene mas clips, con
     aviso.
 
+Con --mover hace otra cosa: pasa dias que YA estan en los CSV, completos (todas
+las clases), al split --a. Se agrego para llevar 01_05_2026 de test a train
+(sept-2026): su aireador es el mas debil del dataset y la cabeza de aireador
+lo pierde entero. Se mueve el dia completo y no una parte, por la misma razon
+de fuga de arriba. Ojo: el split de origen cambia de composicion y sus numeros
+dejan de ser comparables con corridas anteriores.
+
 Por defecto es dry-run. Con --apply escribe y guarda <split>.csv.bak_<fecha>.
 
 Uso (desde la raiz del repo):
     python data_pipeline/add_new_sessions.py
     python data_pipeline/add_new_sessions.py --apply
     python data_pipeline/add_new_sessions.py --nuevas val --solo 16_09_2026 --apply
+    python data_pipeline/add_new_sessions.py --mover 01_05_2026 --a train
+    python data_pipeline/add_new_sessions.py --mover 01_05_2026 --a train --apply
 """
 import os
 import sys
@@ -47,6 +56,56 @@ def leer(split):
         return p, r.fieldnames, list(r)
 
 
+def escribir(datos, nuevos_rows):
+    """Reescribe los splits de nuevos_rows (split -> filas) con copia .bak."""
+    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M")
+    for split, rows in nuevos_rows.items():
+        path, campos, _ = datos[split]
+        os.replace(path, f"{path}.bak_{stamp}")
+        with open(path, "w", newline="", encoding="utf-8") as fh:
+            w = csv.DictWriter(fh, fieldnames=campos)
+            w.writeheader()
+            w.writerows(rows)
+        print(f"{split}.csv: {len(rows)} clips (copia en {path}.bak_{stamp})")
+
+
+def mover_dias(datos, dias, destino, apply):
+    """Pasa los dias completos (todas las clases) de su split actual a `destino`."""
+    movidas = []
+    resumen = Counter()
+    restantes = {}
+    for s in SPLITS:
+        quedan = []
+        for r in datos[s][2]:
+            if r["session"] in dias and s != destino:
+                movidas.append(r)
+                resumen[(s, r["session"], r["label"])] += 1
+            else:
+                quedan.append(r)
+        restantes[s] = quedan
+
+    faltan = dias - {r["session"] for s in SPLITS for r in datos[s][2]}
+    if faltan:
+        print(f"  [aviso] estos dias no estan en ningun CSV: {', '.join(sorted(faltan))}")
+    if not movidas:
+        print(f"Nada que mover: los dias ya estan en {destino} o no existen.")
+        return
+
+    print(f"\n{'desde':>5s}  {'dia':>10s}  {'clase':>16s}  {'n':>5s}  -> {destino}")
+    for (s, dia, label), n in sorted(resumen.items()):
+        print(f"{s:>5s}  {dia:>10s}  {label:>16s}  {n:5d}")
+    print(f"total: {len(movidas)} clips")
+
+    if not apply:
+        print("\nDry-run. Repite con --apply para escribir los CSV.")
+        return
+
+    restantes[destino] = restantes[destino] + movidas
+    cambiados = {s for s, _, _ in resumen} | {destino}
+    escribir(datos, {s: restantes[s] for s in cambiados})
+    print("\nAhora: python data_pipeline/build_aux_cache.py")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--apply", action="store_true", help="escribe los CSV (por defecto solo muestra)")
@@ -54,10 +113,19 @@ def main():
                     help="split de destino para los dias que no estan en ningun CSV (default train)")
     ap.add_argument("--solo", default="",
                     help="opcional: solo estos dias nuevos, separados por coma (ej. 16_09_2026,20_09_2026)")
+    ap.add_argument("--mover", default="",
+                    help="dias YA presentes en los CSV a pasar completos al split --a (ej. 01_05_2026)")
+    ap.add_argument("--a", default=None, choices=SPLITS, help="split de destino para --mover")
     args = ap.parse_args()
     solo = {s.strip() for s in args.solo.split(",") if s.strip()}
 
     datos = {s: leer(s) for s in SPLITS}
+
+    if args.mover:
+        if not args.a:
+            raise SystemExit("--mover necesita --a <split de destino>")
+        mover_dias(datos, {s.strip() for s in args.mover.split(",") if s.strip()}, args.a, args.apply)
+        return
     ya = {r["file"] for s in SPLITS for r in datos[s][2]}
 
     por_dia = defaultdict(Counter)
@@ -105,15 +173,9 @@ def main():
         print("\nDry-run. Repite con --apply para escribir los CSV.")
         return
 
-    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M")
     for split, filas in nuevas.items():
-        path, campos, rows = datos[split]
-        os.replace(path, f"{path}.bak_{stamp}")
-        with open(path, "w", newline="", encoding="utf-8") as fh:
-            w = csv.DictWriter(fh, fieldnames=campos)
-            w.writeheader()
-            w.writerows(rows + filas)
-        print(f"{split}.csv: +{len(filas)} clips (copia en {path}.bak_{stamp})")
+        print(f"{split}.csv: +{len(filas)} clips")
+    escribir(datos, {split: datos[split][2] + filas for split, filas in nuevas.items()})
     print("\nAhora: python data_pipeline/build_aux_cache.py")
 
 
