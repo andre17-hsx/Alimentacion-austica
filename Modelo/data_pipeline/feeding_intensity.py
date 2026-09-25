@@ -176,13 +176,7 @@ def intensity_from_array(x, sr):
                     click_rate_hz=0.0, click_regularity_cv=float("nan"),
                     aireador_db=float("-inf"))
 
-    xb = _bandpass(x, sr, CLICK_BAND_HZ)
-    trimmed = xb[:n_windows * win].reshape(n_windows, win)
-    env = np.sqrt(np.mean(trimmed ** 2, axis=1))
-    env_db = 20 * np.log10(env + 1e-12)
-
-    floor_db = float(np.percentile(env_db, INTENSITY_FLOOR_PERCENTILE))
-    active = env_db > (floor_db + INTENSITY_ACTIVE_DB)
+    env_db, floor_db, active = _ventanas_activas(x, sr, win, n_windows)
     pct_active = 100.0 * float(np.mean(active))
     prominence_db = float(np.median(env_db[active] - floor_db)) if np.any(active) else 0.0
 
@@ -190,10 +184,7 @@ def intensity_from_array(x, sr):
     # pero cuentan EVENTOS discretos (grupos de ventanas activas consecutivas)
     # en vez de fraccion de tiempo activo. Ver docstring de la funcion para el
     # caso real que motivo esto.
-    cambios = np.diff(active.astype(int))
-    inicios = np.where(cambios == 1)[0] + 1
-    if active[0]:
-        inicios = np.r_[0, inicios]
+    inicios = _inicios_de_click(active)
     n_clicks = int(len(inicios))
     dur_s = len(x) / sr
     click_rate_hz = (n_clicks / dur_s) if dur_s > 0 else 0.0
@@ -218,6 +209,40 @@ def intensity_from_array(x, sr):
     return dict(pct_active=pct_active, prominence_db=prominence_db, ratio_db=ratio_db,
                 floor_db=floor_db, n_windows=n_windows, click_rate_hz=click_rate_hz,
                 click_regularity_cv=click_regularity_cv, aireador_db=aireador_db)
+
+
+def _ventanas_activas(x, sr, win, n_windows):
+    """Envolvente en la banda de clicks por ventanas de INTENSITY_WIN_S, su
+    piso (percentil) y que ventanas lo superan por INTENSITY_ACTIVE_DB.
+    Compartido por intensity_from_array y click_onsets_s."""
+    xb = _bandpass(x, sr, CLICK_BAND_HZ)
+    trimmed = xb[:n_windows * win].reshape(n_windows, win)
+    env = np.sqrt(np.mean(trimmed ** 2, axis=1))
+    env_db = 20 * np.log10(env + 1e-12)
+    floor_db = float(np.percentile(env_db, INTENSITY_FLOOR_PERCENTILE))
+    return env_db, floor_db, env_db > (floor_db + INTENSITY_ACTIVE_DB)
+
+
+def _inicios_de_click(active):
+    """Indices de ventana donde empieza cada grupo de ventanas activas."""
+    inicios = np.where(np.diff(active.astype(int)) == 1)[0] + 1
+    if active[0]:
+        inicios = np.r_[0, inicios]
+    return inicios
+
+
+def click_onsets_s(x, sr):
+    """Tiempos (s) de inicio de cada click del clip, con la misma deteccion
+    que click_rate_hz. Para medir COMO se reparten los clicks en el clip
+    (sueltos vs sostenidos), no solo cuantos hay."""
+    x = np.asarray(x, dtype=np.float64)
+    x = x - np.mean(x)
+    win = max(1, int(INTENSITY_WIN_S * sr))
+    n_windows = len(x) // win
+    if n_windows < 2:
+        return np.array([]), len(x) / sr
+    _, _, active = _ventanas_activas(x, sr, win, n_windows)
+    return _inicios_de_click(active) * INTENSITY_WIN_S, len(x) / sr
 
 
 def feeding_intensity(path):
