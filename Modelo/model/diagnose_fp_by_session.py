@@ -16,6 +16,7 @@ explicable, ej. ruido de fondo particular ese dia) o repartido parejo
 Uso (desde la raiz del repo):
     python model/diagnose_fp_by_session.py
     python model/diagnose_fp_by_session.py --umbral 0.5
+    python model/diagnose_fp_by_session.py --listar 5 --sesiones 12_06_2026,05_06_2026,22_05_2026,29_04_2026
 """
 import os
 import sys
@@ -31,12 +32,13 @@ from dataset import build_dataset
 from audio_io import session_key_from_path
 
 
-def diagnosticar(csv_path, model, umbral):
+def diagnosticar(csv_path, model, umbral, listar=0, solo=frozenset()):
     print(f"\n=== {os.path.basename(csv_path)} ===")
     ds, rows = build_dataset(csv_path, shuffle=False, weighted=False)
     labels = [r["label"] for r in rows]
     preds = model.predict(ds, verbose=0)
     p_eating = preds["eating"].reshape(-1)
+    p_aire = preds["aireador"].reshape(-1)
 
     mask = np.array([l == "repose_aireation" for l in labels])
     if mask.sum() == 0:
@@ -68,11 +70,33 @@ def diagnosticar(csv_path, model, umbral):
         marca = "  <-- concentra los FP" if fp > 0 and tasa > 20 else ""
         print(f"  {s:>12s}  {n:4d}  {fp:4d}  {tasa:6.1f}%  {pmed:10.3f}  {pmax:8.3f}{marca}")
 
+    if listar:
+        # Los FP mas seguros de cada sesion, para escucharlos en Audacity. p_aire
+        # dice si ademas el modelo oyo el aireador (FP como eating_aireation) o
+        # no (FP como eating a secas, aireador perdido).
+        fps = defaultdict(list)
+        for i in idx:
+            s = session_key_from_path(rows[i]["file"])
+            if p_eating[i] >= umbral and (not solo or s in solo):
+                fps[s].append(i)
+        print(f"\n  Top {listar} FP por sesion (mayor p_eating primero):")
+        for s, _, fp, _, _, _ in filas:
+            if s not in fps:
+                continue
+            print(f"\n  {s}  ({fp} FP)")
+            for i in sorted(fps[s], key=lambda i: -p_eating[i])[:listar]:
+                print(f"    p_eating={p_eating[i]:.3f}  p_aire={p_aire[i]:.3f}  {rows[i]['file']}")
+
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--umbral", type=float, default=0.5)
+    ap.add_argument("--listar", type=int, default=0, metavar="N",
+                    help="imprime los N FP con mayor p_eating de cada sesion, con su ruta, para escucharlos")
+    ap.add_argument("--sesiones", default="",
+                    help="con --listar, solo estas sesiones separadas por coma (ej. 12_06_2026,22_05_2026)")
     args = ap.parse_args()
+    solo = frozenset(s.strip() for s in args.sesiones.split(",") if s.strip())
 
     model_path = os.path.join(MODEL_OUT_DIR, "best_model.keras")
     if not os.path.exists(model_path):
@@ -83,7 +107,7 @@ def main():
     for split in ("val", "test"):
         csv_path = os.path.join(SPLITS_DIR, f"{split}.csv")
         if os.path.exists(csv_path):
-            diagnosticar(csv_path, model, args.umbral)
+            diagnosticar(csv_path, model, args.umbral, args.listar, solo)
         else:
             print(f"[aviso] no existe {csv_path}, se omite")
 
