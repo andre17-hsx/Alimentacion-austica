@@ -115,6 +115,22 @@ def main():
                      if r.get("source", "real") == "real" and (not solo or r["session"] in solo)]
     if not rows:
         raise SystemExit("No hay clips con esos filtros.")
+    # Un archivo que no esta donde dice el CSV casi siempre es un clip movido a
+    # mano sin correr sync_splits_after_relabel.py todavia: un solo aviso, no
+    # uno por clip. Los de 0 bytes si se listan: son archivos rotos de verdad.
+    faltan_disco = [r for r in rows if not os.path.isfile(r["file"])]
+    vacios = [r["file"] for r in rows if os.path.isfile(r["file"]) and os.path.getsize(r["file"]) == 0]
+    if faltan_disco:
+        por = defaultdict(int)
+        for r in faltan_disco:
+            por[(r["split"], r["session"])] += 1
+        print(f"[aviso] {len(faltan_disco)} clips de los CSV no estan en disco (movidos sin sync?); se omiten:")
+        for (s, ses), n in sorted(por.items()):
+            print(f"    {s} {ses}: {n}")
+        print("  Corre sync_splits_after_relabel.py --apply y vuelve a correr este script.")
+    for p in vacios:
+        print(f"[aviso] archivo vacio (0 bytes): {p}")
+    rows = [r for r in rows if os.path.isfile(r["file"]) and os.path.getsize(r["file"]) > 0]
 
     # --- cobertura por clip (con cache) ---
     f = firma(args.seg, args.min_clics)
