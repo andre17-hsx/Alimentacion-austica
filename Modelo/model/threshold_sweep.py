@@ -18,6 +18,7 @@ El umbral de 'aireador' se deja fijo en 0.5 (esa cabeza ya anda muy bien,
 Uso (desde la raiz del repo):
     python model/threshold_sweep.py
     python model/threshold_sweep.py --min 0.1 --max 0.9 --step 0.05
+    python model/threshold_sweep.py --model trained_model/best_model_corrida9.keras
 """
 import os
 import sys
@@ -67,9 +68,11 @@ def main():
     ap.add_argument("--min", type=float, default=0.05)
     ap.add_argument("--max", type=float, default=0.95)
     ap.add_argument("--step", type=float, default=0.05)
+    ap.add_argument("--model", default="best", help="best | final | ruta a un .keras")
     args = ap.parse_args()
 
-    model_path = os.path.join(MODEL_OUT_DIR, "best_model.keras")
+    model_path = (os.path.join(MODEL_OUT_DIR, f"{args.model}_model.keras")
+                  if args.model in ("best", "final") else args.model)
     if not os.path.exists(model_path):
         raise SystemExit(f"No existe {model_path}. Corre train.py primero.")
     print(f"Cargando modelo desde {model_path}...")
