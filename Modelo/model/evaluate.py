@@ -3,7 +3,9 @@ Evalua el modelo entrenado sobre val.csv y test.csv, con foco especial en el
 chequeo que motivo todo este pipeline: la tasa de falsos positivos de "eating"
 durante repose_aireation (el error que causo la sobrealimentacion).
 
-Uso (desde la raiz del repo): python model/evaluate.py
+Uso (desde la raiz del repo):
+    python model/evaluate.py
+    python model/evaluate.py --model trained_model/best_model_corrida9.keras --umbral-eating 0.85
 """
 import os
 import sys
@@ -52,7 +54,7 @@ def print_confusion_matrix(labels, pred_aireador, pred_eating):
         print(row_str)
 
 
-def evaluate(csv_path, model):
+def evaluate(csv_path, model, umbral_eating=0.5):
     print(f"\nEvaluando {os.path.basename(csv_path)}...")
     # importante: usar las `rows` que devuelve build_dataset (ya filtradas de
     # corruptos, mismo orden que el dataset), NO releer el CSV original --
@@ -68,9 +70,10 @@ def evaluate(csv_path, model):
 
     preds = model.predict(ds, verbose=1)
     pred_aireador = (preds["aireador"].reshape(-1) >= 0.5).astype(int)
-    pred_eating = (preds["eating"].reshape(-1) >= 0.5).astype(int)
+    pred_eating = (preds["eating"].reshape(-1) >= umbral_eating).astype(int)
 
     print(f"\n=== {os.path.basename(csv_path)} ({n} clips) ===")
+    print(f"Umbral eating: {umbral_eating:g}   (aireador: 0.5)")
     print(f"Accuracy aireador: {(pred_aireador == y_true_aireador).mean()*100:.1f}%")
     print(f"Accuracy eating:   {(pred_eating == y_true_eating).mean()*100:.1f}%")
 
@@ -94,7 +97,7 @@ def evaluate(csv_path, model):
 
     # Lo que le llega a la maquina de estados: picos aislados, flicker y
     # calibracion del porcentaje. Todo por clip arriba es ciego a esto.
-    reportar_temporal(preds["eating"], labels, rows, umbral=0.5)
+    reportar_temporal(preds["eating"], labels, rows, umbral=umbral_eating)
 
 
 def main():
@@ -104,6 +107,10 @@ def main():
                      help="best = mejor epoca segun MONITOR_METRIC (val_eating_loss); final = ultima epoca; "
                           "best_aireador = mejor epoca segun val_aireador_loss (default best); "
                           "o la ruta a un .keras cualquiera (ej. un modelo anterior guardado aparte)")
+    ap.add_argument("--umbral-eating", type=float, default=0.5,
+                     help="umbral de la cabeza eating (default 0.5, el neutro de entrenamiento). Usar el "
+                          "mismo que UMBRAL_EATING del Monitor para medir lo que se usa en produccion; "
+                          "elegirlo con threshold_sweep.py")
     args = ap.parse_args()
 
     if args.model in ("best", "final"):
@@ -122,7 +129,7 @@ def main():
     for split in ("val", "test"):
         csv_path = os.path.join(SPLITS_DIR, f"{split}.csv")
         if os.path.exists(csv_path):
-            evaluate(csv_path, model)
+            evaluate(csv_path, model, args.umbral_eating)
             any_evaluated = True
         else:
             print(f"[aviso] no existe {csv_path}, se omite")
