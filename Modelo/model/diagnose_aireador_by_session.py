@@ -42,8 +42,8 @@ ON_LABELS = {"repose_aireation", "eating_aireation"}
 def resolver_modelo(nombre):
     if nombre in ("best", "final"):
         return os.path.join(MODEL_OUT_DIR, f"{nombre}_model.keras")
-    if nombre == "best_aireador":
-        return os.path.join(MODEL_OUT_DIR, "best_aireador.keras")
+    if nombre == "best_eating":
+        return os.path.join(MODEL_OUT_DIR, "best_eating.keras")
     return nombre
 
 
@@ -102,7 +102,7 @@ def diagnosticar(csv_path, model, umbral, energia, umbral_db, n_energia):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", default="best", help="best | final | best_aireador | ruta a un .keras")
+    ap.add_argument("--model", default="best", help="best | final | best_eating | ruta a un .keras")
     ap.add_argument("--umbral", type=float, default=0.5)
     ap.add_argument("--energia", action="store_true",
                     help="agrega la energia en banda del detector por sesion (lee audio, tarda unos minutos)")

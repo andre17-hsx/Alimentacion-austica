@@ -203,13 +203,18 @@ def main():
             monitor=monitor, mode="min", save_best_only=True,
         ),
     ]
-    if val_ds is not None:
-        # Segundo checkpoint por la cabeza de aireador. best_model.keras se elige
-        # por eating (MONITOR_METRIC); si en esa epoca aireador ya se degrado,
-        # aqui queda su mejor version para compararla con evaluate.py.
+    if val_ds is not None and monitor != "val_eating_loss":
+        # Segundo checkpoint por la cabeza de EATING, que es la que decide la
+        # alimentacion. Con monitor=val_loss (aireador + eating) las dos cabezas
+        # tocan su mejor punto en epocas distintas: en la corrida 10 eating
+        # mejoro en la epoca 8 (0.151 vs 0.156 de la 3) pero aireador se
+        # disparaba, val_loss subia y esos pesos no se guardaban. Antes aqui
+        # iba best_aireador.keras; se quito porque aireador solo tiene que ser
+        # aceptable (en el Monitor solo cambia la etiqueta mostrada) y eating
+        # es la que tiene que ser precisa.
         callbacks.append(tf.keras.callbacks.ModelCheckpoint(
-            os.path.join(MODEL_OUT_DIR, "best_aireador.keras"),
-            monitor="val_aireador_loss", mode="min", save_best_only=True,
+            os.path.join(MODEL_OUT_DIR, "best_eating.keras"),
+            monitor="val_eating_loss", mode="min", save_best_only=True,
         ))
     callbacks += [
         # restore_best_weights=False a proposito: con True, fit() recargaba los
@@ -237,10 +242,10 @@ def main():
     model.save(final_path)
     print(f"\nModelo de la ULTIMA epoca guardado en {final_path}")
     print(f"Mejor checkpoint (segun {monitor}) en {os.path.join(MODEL_OUT_DIR, 'best_model.keras')}")
-    if val_ds is not None:
-        print(f"Mejor checkpoint de aireador (segun val_aireador_loss) en "
-              f"{os.path.join(MODEL_OUT_DIR, 'best_aireador.keras')}")
-    print("Son modelos distintos: evalua con evaluate.py --model final|best|best_aireador")
+    if val_ds is not None and monitor != "val_eating_loss":
+        print(f"Mejor checkpoint de eating (segun val_eating_loss) en "
+              f"{os.path.join(MODEL_OUT_DIR, 'best_eating.keras')}")
+    print("Son modelos distintos: evalua con evaluate.py --model final|best|best_eating")
 
 
 if __name__ == "__main__":

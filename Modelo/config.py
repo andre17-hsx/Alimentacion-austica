@@ -323,8 +323,10 @@ HARD_NEGATIVE_FACTOR = 3.0
 # cabezas esten razonables a la vez, y eso elige modelos mas conservadores.
 # Se vuelve a val_loss hasta tener una metrica que castigue el falso positivo
 # critico directamente (precision de eating, no una loss).
-# best_aireador.keras se sigue guardando aparte: no estorba y sirve para
-# comparar la cabeza de aireador.
+# Desde la corrida 11 se guarda aparte best_eating.keras (mejor epoca segun
+# val_eating_loss) en vez de best_aireador.keras. Es solo un CANDIDATO mas:
+# por lo de la corrida 6, se elige contra test con threshold_sweep, nunca por
+# su val_eating_loss.
 MONITOR_METRIC = "val_loss"
 
 MODEL_OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "trained_model")

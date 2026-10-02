@@ -105,7 +105,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="best",
                      help="best = mejor epoca segun MONITOR_METRIC (val_eating_loss); final = ultima epoca; "
-                          "best_aireador = mejor epoca segun val_aireador_loss (default best); "
+                          "best_eating = mejor epoca segun val_eating_loss (default best); "
                           "o la ruta a un .keras cualquiera (ej. un modelo anterior guardado aparte)")
     ap.add_argument("--umbral-eating", type=float, default=0.5,
                      help="umbral de la cabeza eating (default 0.5, el neutro de entrenamiento). Usar el "
@@ -115,8 +115,8 @@ def main():
 
     if args.model in ("best", "final"):
         model_path = os.path.join(MODEL_OUT_DIR, f"{args.model}_model.keras")
-    elif args.model == "best_aireador":
-        model_path = os.path.join(MODEL_OUT_DIR, "best_aireador.keras")
+    elif args.model == "best_eating":
+        model_path = os.path.join(MODEL_OUT_DIR, "best_eating.keras")
     else:
         model_path = args.model
     if not os.path.exists(model_path):

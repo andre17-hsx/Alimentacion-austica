@@ -27,8 +27,8 @@ def test_callbacks_aceptan_monitor():
     cbs = [
         tf.keras.callbacks.ModelCheckpoint(os.path.join(d, "best.keras"),
                                            monitor=MONITOR_METRIC, mode="min", save_best_only=True),
-        tf.keras.callbacks.ModelCheckpoint(os.path.join(d, "best_aireador.keras"),
-                                           monitor="val_aireador_loss", mode="min", save_best_only=True),
+        tf.keras.callbacks.ModelCheckpoint(os.path.join(d, "best_eating.keras"),
+                                           monitor="val_eating_loss", mode="min", save_best_only=True),
         tf.keras.callbacks.EarlyStopping(monitor=MONITOR_METRIC, mode="min", patience=10, min_delta=0.005),
         tf.keras.callbacks.ReduceLROnPlateau(monitor=MONITOR_METRIC, mode="min", factor=0.5,
                                              patience=3, min_delta=0.005),
@@ -49,7 +49,7 @@ def test_callbacks_aceptan_monitor():
         c.on_train_end()
 
     assert os.path.exists(os.path.join(d, "best.keras"))
-    assert os.path.exists(os.path.join(d, "best_aireador.keras"))
+    assert os.path.exists(os.path.join(d, "best_eating.keras"))
     # Con val_eating_loss bajando (0.4 -> 0.3) EarlyStopping no debe haber parado.
     assert not m.stop_training
 
