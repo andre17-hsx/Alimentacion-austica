@@ -15,7 +15,8 @@ from collections import Counter
 import numpy as np
 import tensorflow as tf
 
-from config import BATCH_SIZE, RANDOM_SEED
+from config import (BATCH_SIZE, RANDOM_SEED, HARD_NEGATIVE_SESSIONS, HARD_NEGATIVE_LABELS,
+                    HARD_NEGATIVE_FACTOR, TF_MAX_CPU_THREADS)
 from tf_features import extract_features_cached
 from audio_io import try_load_wav
 from build_aux_cache import aux_matrix_for, contexto_para_rows  # splits/aux_cache.csv
@@ -43,6 +44,39 @@ def compute_sample_weights(rows):
     n_classes = len(counts)
     weight_by_label = {lbl: n_total / (n_classes * c) for lbl, c in counts.items()}
     return [weight_by_label[r["label"]] for r in rows]
+
+
+def es_negativo_dificil(r):
+    """True si el clip es de una sesion de HARD_NEGATIVE_SESSIONS (y de ese
+    hidrofono, si se indica) con etiqueta en HARD_NEGATIVE_LABELS."""
+    if r["label"] not in HARD_NEGATIVE_LABELS:
+        return False
+    return any(r.get("session") == ses and (hid is None or r.get("hydrophone") == hid)
+               for ses, hid in HARD_NEGATIVE_SESSIONS)
+
+
+def compute_eating_weights(rows, base):
+    """Pesos de la cabeza eating: los de clase (`base`) multiplicados por
+    HARD_NEGATIVE_FACTOR en los negativos dificiles. Imprime cuantos hay por
+    sesion para ver en el log de la corrida que se aplico."""
+    if HARD_NEGATIVE_FACTOR == 1.0:
+        return list(base)
+    marcados = Counter()
+    out = []
+    for r, w in zip(rows, base):
+        if es_negativo_dificil(r):
+            marcados[(r.get("session"), r.get("hydrophone"))] += 1
+            w = w * HARD_NEGATIVE_FACTOR
+        out.append(w)
+    total = sum(marcados.values())
+    print(f"  negativos dificiles: {total} clips con peso x{HARD_NEGATIVE_FACTOR:g} en la cabeza eating")
+    for (ses, hid), n in sorted(marcados.items()):
+        print(f"    {ses} hid {hid}: {n}")
+    faltan = [s for s in HARD_NEGATIVE_SESSIONS
+              if not any(k[0] == s[0] and (s[1] is None or k[1] == s[1]) for k in marcados)]
+    if faltan:
+        print(f"  [aviso] sin clips en este split: {faltan}")
+    return out
 
 
 def _filter_unreadable(rows, csv_path):
@@ -88,13 +122,15 @@ def build_dataset(csv_path, shuffle=False, batch_size=BATCH_SIZE, weighted=False
     aux_matrix = contexto_para_rows(rows, aux_matrix_for(files))
 
     if weighted:
-        sample_weights = np.array(compute_sample_weights(rows), dtype=np.float32)
-        ds = tf.data.Dataset.from_tensor_slices((files, aux_matrix, aireador_labels, eating_labels, sample_weights))
+        base = compute_sample_weights(rows)
+        w_aire = np.array(base, dtype=np.float32)
+        w_eat = np.array(compute_eating_weights(rows, base), dtype=np.float32)
+        ds = tf.data.Dataset.from_tensor_slices((files, aux_matrix, aireador_labels, eating_labels, w_aire, w_eat))
 
-        def _map(path, aux_in, a, e, w):
+        def _map(path, aux_in, a, e, wa, we):
             spec, aux = extract_features_cached(path, aux_in)
             x = {"log_mel_spectrogram": spec, "aux_features": aux}
-            return x, {"aireador": a, "eating": e}, {"aireador": w, "eating": w}
+            return x, {"aireador": a, "eating": e}, {"aireador": wa, "eating": we}
     else:
         ds = tf.data.Dataset.from_tensor_slices((files, aux_matrix, aireador_labels, eating_labels))
 
@@ -106,9 +142,15 @@ def build_dataset(csv_path, shuffle=False, batch_size=BATCH_SIZE, weighted=False
     if shuffle:
         ds = ds.shuffle(buffer_size=len(rows), seed=RANDOM_SEED, reshuffle_each_iteration=True)
 
-    ds = ds.map(_map, num_parallel_calls=tf.data.AUTOTUNE)
+    # Con AUTOTUNE, tf.data decide cuantos clips decodificar en paralelo y
+    # cuantos batches tener listos, y en un servidor compartido eso puede llenar
+    # la RAM (cada WAV de 30 s decodificado son ~5 MB antes del espectrograma).
+    # Con TF_MAX_CPU_THREADS puesto se usan cantidades fijas y pequenas.
+    paralelo = TF_MAX_CPU_THREADS or tf.data.AUTOTUNE
+    adelanto = 2 if TF_MAX_CPU_THREADS else tf.data.AUTOTUNE
+    ds = ds.map(_map, num_parallel_calls=paralelo)
     ds = ds.batch(batch_size)
-    ds = ds.prefetch(tf.data.AUTOTUNE)
+    ds = ds.prefetch(adelanto)
     # devuelve `rows` (ya filtrado de corruptos, mismo orden que el dataset) en vez
     # de solo el conteo: quien llama lo necesita para alinear labels/predicciones
     # 1 a 1, sobre todo si shuffle=False (evaluate.py).

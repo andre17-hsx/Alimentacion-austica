@@ -282,6 +282,31 @@ LEARNING_RATE = 1e-3
 # 1.0 y 1.0 = el comportamiento de siempre (equivale a no pasar loss_weights).
 LOSS_WEIGHTS = {"aireador": 1.0, "eating": 1.0}
 
+# Negativos dificiles (corrida 10, oct-2026). Con la corrida 9 a umbral 0.85,
+# 39 de los 44 FP criticos de test son de junio (10_06, 12_06, 06_06, 05_06):
+# clics SUELTOS y ruido en la banda de eating sobre el aireador, etiquetas ya
+# verificadas por escucha. Son lo que el modelo aun no separa. Aqui van las
+# sesiones de TRAIN con ese mismo tipo de sonido, tambien escuchadas: su peso
+# en la loss de EATING se multiplica por HARD_NEGATIVE_FACTOR. La de aireador
+# no se toca (su etiqueta no es el problema).
+#   13_06          clics sueltos (junio)
+#   07_06 hid 38   clics sueltos (junio, mismo hidrofono que 10_06/12_06)
+#   20_09, 16_09   clics sueltos, venian de eating_aireation
+#   07_05 hid 44   ruido continuo que la CNN da como eating 0.88-0.94
+# Solo afecta a clips de estas sesiones con etiqueta en HARD_NEGATIVE_LABELS
+# y que esten en train (val/test se evaluan sin pesos). (sesion, hidrofono o None).
+HARD_NEGATIVE_SESSIONS = [
+    ("13_06_2026", None),
+    ("07_06_2026", "38"),
+    ("20_09_2026", None),
+    ("16_09_2026", None),
+    ("07_05_2026", "44"),
+]
+HARD_NEGATIVE_LABELS = ("repose_aireation",)
+# 1.0 = desactivado. 3.0: suficiente para que pesen frente a ~5k clips de
+# repose_aireation sin que unos pocos cientos dominen el batch.
+HARD_NEGATIVE_FACTOR = 3.0
+
 # Que metrica de validacion decide el checkpoint, el early stopping y el
 # ReduceLR.
 #
