@@ -8,6 +8,10 @@
 # de ../Modelo/requirements.txt, sin TensorFlow. En el servidor ya estan porque
 # el watcher corre en la misma maquina; en otra, instalarlos o no usar esa vista.
 
+#
+# Solo para comparar contra el modelo de produccion (predict_produccion.py):
+#     pip install librosa==0.11.0
+
 Flask>=3.0
 PyMySQL>=1.1
 numpy

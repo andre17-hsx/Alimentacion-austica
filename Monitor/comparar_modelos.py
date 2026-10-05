@@ -7,6 +7,11 @@ Uso:
     python comparar_modelos.py --modelo C:/modelos/candidato.keras --nombre candidato --dia 2026-06-12
     python comparar_modelos.py --modelo ... --desde 2026-06-10 --hasta 2026-06-14 --hidrofono 44
     python comparar_modelos.py --modelo ... --dia 2026-06-12 --simular
+    python comparar_modelos.py --modelo C:/.../ml_artifacts/focusrite --nombre produccion-focusrite --dia 2026-06-12
+
+Si --modelo es una CARPETA con model_config.json se trata como el modelo de
+produccion (ver predict_produccion.py): se reproduce su preprocesamiento y la
+clasificacion es su argmax, no nuestros umbrales.
 
 Se corre UNA VEZ POR MODELO. Para comparar dos, se corre dos veces con --modelo
 distinto; las dos tandas se acumulan en el mismo CSV y la pantalla las cruza por
@@ -36,6 +41,7 @@ import rangos
 from clasificacion import clasificar
 from monitor_config import HIDROFONOS
 from predict import Clasificador, ErrorDeAudio
+from predict_produccion import ClasificadorProduccion, es_carpeta_de_produccion
 
 
 def nombre_del_modelo(ruta, explicito):
@@ -54,7 +60,8 @@ def main():
     ap = argparse.ArgumentParser(
         description="Clasifica con un modelo los clips ya registrados en la BD, "
                     "para compararlo con otro en la pantalla /comparacion.")
-    ap.add_argument("--modelo", required=True, help="ruta del .keras a evaluar")
+    ap.add_argument("--modelo", required=True,
+                    help="ruta del .keras a evaluar, o carpeta de artefactos del modelo de produccion")
     ap.add_argument("--nombre", default=None,
                     help="como llamarlo en la pantalla (por defecto, el nombre del archivo)")
     rangos.agregar_argumentos(ap)
@@ -113,8 +120,12 @@ def main():
         return
 
     print(f"\n{total} clip(s) por evaluar. Cargando modelo (tarda unos segundos)...")
-    clf = Clasificador(model_path=args.modelo)
-    print("Modelo cargado.\n")
+    if es_carpeta_de_produccion(args.modelo):
+        clf = ClasificadorProduccion(args.modelo)
+        print("Modelo cargado (produccion: front-end propio, etiqueta por argmax).\n")
+    else:
+        clf = Clasificador(model_path=args.modelo)
+        print("Modelo cargado.\n")
 
     nuevas = []
     inicio = time.time()
@@ -139,7 +150,9 @@ def main():
             "modelo": modelo,
             "conf_eating": r["p_eating"],
             "conf_aireacion": r["p_aireador"],
-            "clasificacion": clasificar(r["p_aireador"], r["p_eating"]),
+            # El modelo de produccion trae su etiqueta (argmax); el nuestro se
+            # cruza con los umbrales de monitor_config.
+            "clasificacion": r.get("clase") or clasificar(r["p_aireador"], r["p_eating"]),
         })
 
         if i % 10 == 0 or i == total:
